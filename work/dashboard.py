@@ -56,6 +56,10 @@ buttonArt={'Connect':'poke-ball','Start':'quick-ball','Stop':'red-card','Scan al
 def artwork(key,size):
  pic=QPixmap(str(ART/(str(key)+'.png')))
  if pic.isNull():pic=logo()
+ if str(key).isdigit() and pic.hasAlphaChannel():
+  from PySide6.QtGui import QRegion
+  rect=QRegion(pic.mask()).boundingRect()
+  if not rect.isEmpty():pic=pic.copy(rect)
  return pic.scaled(size,size,Qt.KeepAspectRatio,Qt.SmoothTransformation)
 def portraitPixmap(item,size):
  key=item.get('id') or species.get(item.get('name'))
@@ -274,13 +278,16 @@ class Window(QMainWindow):
   self.coreDetails=label('Refresh PC to check the opening raid team.','sub');self.coreDetails.setWordWrap(True);h.addWidget(self.coreDetails,1)
   self.coreTrain=button(h,'Train raid team to Lv.100',self.trainCore,'primary')
   self.coreTrain.setToolTip('Kanto League loop · replaces unpinned teammates, even below Lv.100. Uses Keep and Auto Buddy from Level 100. Normal forms only.')
+  self.pcStamp='PC not scanned';self.raidAttempt=0;self.raidVitals={}
+  self.queuePreview=label('','sub');self.queuePreview.setWordWrap(True);legendary.addWidget(self.queuePreview)
   self.targets=QListWidget();self.caught=set();legendary.addWidget(self.targets,1)
   for t in guide['route']:
    wave='Final' if t['wave']==10 else 'Wave '+str(t['wave'])
    kind='Roaming' if t['kind']=='roam' else 'Zone'
-   item=QListWidgetItem(icon(t['id'],28),f"{t['step']:02}    {wave}    {t['region']}   {kind}     {t['name']}       ·       "+' / '.join(t['team']))
+   item=QListWidgetItem(icon(t['id'],96),f"{t['step']:02}    {wave}    {t['region']}   {kind}     {t['name']}       ·       "+' / '.join(t['team']))
    self.targets.addItem(item)
-  self.targets.setIconSize(QSize(28,28));self.targets.setCurrentRow(0)
+  self.targets.setIconSize(QSize(34,34));self.targets.setCurrentRow(0)
+  self.afterRaid.currentIndexChanged.connect(lambda _:self.updateUI())
   self.targets.currentRowChanged.connect(lambda _:self.updateUI())
   self.activity=QTabWidget();self.log=output();self.news=output()
   for widget,title in [(self.log,'Session activity'),(self.news,'Game notifications')]:
@@ -304,6 +311,22 @@ class Window(QMainWindow):
   self.route.setText('   →   '.join(self.region.itemText(j).split(' ')[0] for j in range(i,end)))
  def note(self,s):
   self.log.appendPlainText(datetime.now().strftime('%H:%M:%S')+'    '+s)
+ displayScale=1
+ def px(self,n):
+  return round(n*self.displayScale)
+ def resizeEvent(self,event):
+  super().resizeEvent(event)
+  if not hasattr(self,'targets'):return
+  factor=round(max(1,min(1.7,self.width()/1140,self.height()/820)),2)
+  if factor==self.displayScale:return
+  self.displayScale=factor
+  self.targets.setIconSize(QSize(self.px(34),self.px(34)))
+  self.targets.doItemsLayout()
+  for art in self.portraits:
+   art.setScaledContents(True);art.setFixedSize(self.px(50),self.px(50))
+  for pic,amount,symbol in self.wallet.values():
+   pic.setScaledContents(True);pic.setFixedSize(max(pic.fontMetrics().horizontalAdvance(symbol)+3,self.px(21)),self.px(21))
+  self.renderTeam({})
  def renderTeam(self,data):
   if data.get('trainer'):
    if data['trainer']!=''.join(self.trainer.text().split()):return
@@ -334,6 +357,7 @@ class Window(QMainWindow):
    if r.get('strip'):pic.loadFromData(base64.b64decode(r['strip']),'PNG')
    flags=r.get('owned',[])
    for i,art in enumerate(badges):
+    art.setFixedSize(self.px(17),self.px(17))
     owned=flags[i] if i<len(flags) else None
     art.setToolTip(f'{name}  ·  {i+1}  ·  '+('Earned' if owned else 'Not earned' if owned is False else 'Refresh Team'))
     art.clear()
@@ -345,7 +369,7 @@ class Window(QMainWindow):
      if not owned:
       image=tile.toImage();gray=image.convertToFormat(QImage.Format_Grayscale8).convertToFormat(QImage.Format_ARGB32)
       gray.setAlphaChannel(image.convertToFormat(QImage.Format_Alpha8));tile=QPixmap.fromImage(gray)
-     art.setStyleSheet('');art.setPixmap(tile.scaled(17,17,Qt.KeepAspectRatio,Qt.FastTransformation))
+     art.setStyleSheet('');art.setPixmap(tile.scaled(self.px(17),self.px(17),Qt.KeepAspectRatio,Qt.FastTransformation))
   self.dexTotal.setText(self.teamData.get('dex') or (f'{caught} / {total} regional' if total else '—'))
   self.drawParty(self.teamData.get('party',[]))
   self.drawItems()
@@ -354,7 +378,8 @@ class Window(QMainWindow):
    m=mons[i] if i<len(mons) else {}
    name=m.get('name') or ('#'+str(m['id']) if m.get('id') else '—');short=re.split(r'\s*[（(]',name)[0]
    key=species.get(name,species.get(short))
-   art.setPixmap(artwork(key,42) if key and (ART/f'{key}.png').exists() and (not m.get('id') or m.get('id')==key) else portraitPixmap(m,42))
+   art.setFixedSize(self.px(42),self.px(42))
+   art.setPixmap(artwork(key,self.px(42)) if key and (ART/f'{key}.png').exists() and (not m.get('id') or m.get('id')==key) else portraitPixmap(m,self.px(42)))
    title.setText(('★ ' if m.get('shiny') else '')+short);title.setToolTip(name)
    level.setText(('♥  ' if m.get('buddy') else '')+'Lv. '+str(m['level']) if m.get('level') else '')
  def drawItems(self):
@@ -367,12 +392,13 @@ class Window(QMainWindow):
   for i,(cell,pic,name,qty) in enumerate(self.itemLabels):
    cell.setVisible(i<len(items))
    if i>=len(items):continue
+   pic.setFixedSize(self.px(23),self.px(23))
    item=items[i];pic.setVisible(bool(item.get('png')))
-   if item.get('png'):pic.setPixmap(portraitPixmap(item,23))
+   if item.get('png'):pic.setPixmap(portraitPixmap(item,self.px(23)))
    key='berry:'+item['berry'] if item.get('berry') else ''
    name.setStyleSheet('QCheckBox{background:transparent;spacing:4px} QCheckBox::indicator:unchecked{border:1px solid #7892a7;border-radius:3px;background:#13212e} QCheckBox::indicator:checked{background:#58dfbb;border-radius:3px;border:1px solid #58dfbb}')
    if key and item.get('png'):
-    name.setIcon(QIcon(portraitPixmap(item,23)));name.setIconSize(QSize(23,23));pic.hide()
+    name.setIcon(QIcon(portraitPixmap(item,self.px(23))));name.setIconSize(QSize(self.px(23),self.px(23)));pic.hide()
    name.setVisible(bool(key));name.setProperty('key',key)
    if key:self.berryBoxes[key]=name
    name.blockSignals(True);name.setChecked(bool(self.preferences.get(key)));name.blockSignals(False)
@@ -438,6 +464,24 @@ class Window(QMainWindow):
   if mode=='train' and len(keep)==6:
    self.huntNote.setText('Unpin a slot in Level 100 before starting.');return
   self.send('hunt',id=t['id'],afterRaid=mode,keep=keep,priority=self.priority.currentData(),buddy=self.buddy.isChecked(),suggested=self.comp.currentIndex()==1,raidPreset=self.raidPreset.currentIndex(),returnPreset=self.returnPreset.currentIndex())
+ def updateQueuePreview(self):
+  index=self.targets.currentRow()
+  parts=[self.pcStamp]
+  if index>=0:
+   target=guide['route'][index]
+   parts.append(f"{target['step']:02}  {target['name']}")
+   if self.info.get('task')=='hunt':
+    parts.append(f'Attempt {self.raidAttempt}' if self.raidAttempt else 'Preparing')
+    for key,title in [('hp','HP'),('rage','Rage')]:
+     value=self.raidVitals.get(key)
+     if value is not None:parts.append(f'{title} {value:g}%')
+   if self.afterRaid.currentIndex()==2:
+    upcoming=[t['name'] for t in guide['route'][index+1:] if t['id'] not in self.caught]
+    if self.pcStamp.startswith('PC checked'):
+     parts.append('Next  '+' → '.join(upcoming[:3]) if upcoming else 'End of route')
+    else:parts.append('Queue pending PC check')
+   else:parts.append('Then Level 100' if self.afterRaid.currentIndex()==0 else 'Stop after catch')
+  self.queuePreview.setText('   ·   '.join(parts))
  def markCaught(self,ids):
   self.caught=set(ids)
   self.countCaught.setText(f'{len(ids)} / {len(guide["route"])} caught')
@@ -476,7 +520,7 @@ class Window(QMainWindow):
   if op=='connect':
    if self.trainer.text().strip() and not re.fullmatch(r'[^#]{1,40}#\d{1,12}', self.trainer.text().strip()):
     self.note('Enter the trainer name and #number shown in the game.');return
-   self.raidCore=[];self.raidIssues={};self.renderCore()
+   self.pcStamp='Checking PC…';self.raidCore=[];self.raidIssues={};self.renderCore()
    self.news.clear();self.markCaught([]);self.countCaught.setText('Checking PC…')
   if op=='disconnect':self.trainer.clear()
   if self.proc.state()!=QProcess.NotRunning:self.proc.write((json.dumps(dict(op=op,flags=self.preferences,**data))+'\n').encode())
@@ -500,11 +544,31 @@ class Window(QMainWindow):
    if 'info' in d:
     refresh=not self.info.get('verified') and d['info'].get('verified') and self.tabs.currentIndex()==3
     self.info=d['info']
-   if 'detectedTrainer' in d:self.detected(d['detectedTrainer'])
+   if 'detectedTrainer' in d:
+    self.detected(d['detectedTrainer'])
+    self.send('flags')
    if 'raidIssues' in d:self.raidIssues=d['raidIssues']
    if 'raidCore' in d:self.raidCore=d['raidCore'];self.renderCore()
-   if 'detectedTrainer' in d:self.detected(d['detectedTrainer'])
-   if 'caught' in d:self.markCaught(d['caught'])
+   if 'detectedTrainer' in d:
+    self.detected(d['detectedTrainer'])
+    self.send('flags')
+   if d.get('bridgeLost'):
+    self.trainer.setText(d.get('manualTrainer',''))
+    for key in list(self.preferences):
+     if key.startswith('berry:'):self.preferences[key]=False
+    self.teamData={};self.renderTeam({});self.saved.setText('Waiting for game')
+    for pic,amount,symbol in self.wallet.values():pic.setText(symbol);amount.setText('—')
+    self.pcStamp='Disconnected';self.raidCore=[];self.raidIssues={};self.renderCore()
+    self.markCaught([]);self.countCaught.setText('Waiting for PC')
+    self.news.clear();self.huntNote.setText('Reconnect and start the raid when ready.')
+   if 'pcError' in d:
+    self.pcStamp='PC unavailable · Refresh PC'
+    self.countCaught.setText('Scan failed');self.huntNote.setText(d['pcError'])
+   if 'caught' in d:
+    self.pcStamp='PC checked '+datetime.now().strftime('%H:%M:%S')
+    self.markCaught(d['caught'])
+   if 'raidVitals' in d:self.raidVitals=d['raidVitals']
+   if 'raidAttempt' in d:self.raidAttempt=d['raidAttempt']
    if 'hunt' in d:self.huntNote.setText(d['hunt'])
    if 'huntStep' in d:
     step=d['huntStep']-1
@@ -604,6 +668,7 @@ class Window(QMainWindow):
   self.afterRaid.setEnabled(i.get('task')!='hunt')
   self.comp.setEnabled(i.get('task')!='hunt');self.targets.setSelectionMode(QListWidget.NoSelection if i.get('task')=='hunt' else QListWidget.SingleSelection)
   self.raid.setEnabled(ready and self.targets.currentRow()>=0 and guide['route'][self.targets.currentRow()]['id'] not in self.caught)
+  self.updateQueuePreview()
   idx=self.targets.currentRow()
   issues=self.raidIssues.get(str(guide['route'][idx]['id']),[]) if idx>=0 and self.comp.currentIndex()==1 else []
   self.raidWarning.setVisible(bool(issues))

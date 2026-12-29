@@ -1,9 +1,9 @@
 {
   "name": "pokelocal-desktop",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "private": true,
   "engines": {"node": ">=22"},
   "dependencies": {"ws": "8.23.4"},
   "devDependencies": {"playwright": "1.66.1"},
-  "scripts": {"test": "node test-accounts.mjs && node test-connect.mjs && node test-start.mjs && node test-queue.mjs && node test-hunt.mjs && node test-global.mjs && node test-details.mjs && node test-prompts.mjs && node test-layout.mjs && node test-raid-prep.mjs"}
+  "scripts": {"test": "node test-overview.mjs && node test-accounts.mjs && node test-connect.mjs && node test-start.mjs && node test-queue.mjs && node test-hunt.mjs && node test-global.mjs && node test-details.mjs && node test-prompts.mjs && node test-layout.mjs && node test-raid-prep.mjs"}
 }

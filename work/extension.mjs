@@ -8,6 +8,14 @@ export function bindTrainer(name){
  trainer=value
 }
 const pending=new Map()
+let onLost=()=>{}
+export function onBridgeLost(callback){onLost=callback}
+function drop(ws){
+ if(!ws||peer!==ws)return
+ peer=null
+ for(const done of [...pending.values()])done({error:'Disconnected'})
+ onLost()
+}
 export async function listen(port=17558,autoDetect=false){
  if(!trainer&&!autoDetect)throw Error('Enter a trainer ID before connecting')
  if(!server)await new Promise((ok,fail)=>{
@@ -18,7 +26,7 @@ export async function listen(port=17558,autoDetect=false){
    if(peer)return ws.close()
    peer=ws
    ws.on('error',()=>ws.terminate())
-   ws.on('close',()=>{if(peer!==ws)return;peer=null;for(const done of [...pending.values()])done({error:'Disconnected'})})
+   ws.on('close',()=>drop(ws))
    ws.on('message',raw=>{
     if(String(raw)==='ping')return
     try{const r=JSON.parse(raw);pending.get(r.id)?.(r)}catch{ws.close()}
@@ -37,5 +45,8 @@ export function request(op,label){
   peer.send(JSON.stringify({op,label,id,trainer}))
  })
 }
-export function disconnect(){peer?.terminate();peer=null;server?.close();server=null;trainer=''}
+export function disconnect(){
+ const ws=peer
+ drop(ws);ws?.terminate();server?.close();server=null;trainer=''
+}
 export function connected(){return peer?.readyState===1}

@@ -196,7 +196,7 @@ export function services({request,log,onDone=()=>{},onNews=()=>{},sleep=delay,fi
   return book[trainer]
  }
  function mark(k){load()[k]=true;writeFileSync(file,JSON.stringify(book))}
- function session(alive){
+ function session(alive,story=false){
   const guard=()=>{if(!alive())throw Error('Stopped')}
   async function read(huntRead=false){
    let resultText=''
@@ -204,7 +204,7 @@ export function services({request,log,onDone=()=>{},onNews=()=>{},sleep=delay,fi
    let lastDismiss='',adventure=false
    for(let i=0;i<8;i++){
     guard()
-    const s=observe(await request('service',huntRead?{huntRead:true}:{}))
+    const s=observe(await request('service',huntRead?{huntRead:true}:story?{story:true}:{}))
     if(huntRead){lines.push(...s.battleLines||[]);s.battleLines=lines}
     const k=['reload','dismiss'].find(a=>a in s.actions)
     if(!k)return resultText?{...s,resultText}:s
@@ -224,7 +224,7 @@ export function services({request,log,onDone=()=>{},onNews=()=>{},sleep=delay,fi
      writeFileSync(file,JSON.stringify(book));runIndex=null
     }
     guard()
-    try{await request('service',{key:s.key,label:s.actions[k],click:k})}
+    try{await request('service',{...(story?{story:true}:{}),key:s.key,label:s.actions[k],click:k})}
     catch(e){
      if(!adventure||!/^Control changed · dismiss|^Covered control · dismiss/.test(e.message))throw e
      await sleep(250)
@@ -254,7 +254,18 @@ export function services({request,log,onDone=()=>{},onNews=()=>{},sleep=delay,fi
    if(s.screen===id&&s.layer==='root')return s
    if(s.layer!=='root')throw Error('Review open '+s.layer)
    if(!('go-'+id in s.actions)&&'expand' in s.actions&&['pension','tower','underground'].includes(id))s=await click(s,'expand')
-   s=await click(s,'go-'+id)
+   const source=s.screen
+   for(let attempt=0;;attempt++){
+    try{s=await click(s,'go-'+id);break}
+    catch(e){
+     // Only retry an explicitly rejected navigation. Never replay a battle or reward click.
+     if(id!=='adventure'||e.message!=='Control changed · go-adventure'||attempt>=2)throw e
+     guard()
+     s=await read()
+     if(s.layer!=='root'||(s.screen!==source&&s.screen!==id))throw e
+     if(s.screen===id)break
+    }
+   }
    if(s.screen!==id)throw Error('Waiting for '+id)
    return s
   }
@@ -312,9 +323,9 @@ export function services({request,log,onDone=()=>{},onNews=()=>{},sleep=delay,fi
   if(!alive()||(!pending.size&&!berryDue()))return false
   return upkeep(alive,true)
  }
- async function upkeep(alive,raidBreak=false){
+ async function upkeep(alive,raidBreak=false,story=false){
   let visited=false
-  const initial=await session(alive).read()
+  const initial=await session(alive,story).read()
   if(!raidBreak&&!running&&towerDue&&Date.now()>=towerDue&&enabled('tower')&&initial.layer==='root'){
    await tower(alive)
    const {read,go}=session(alive)

@@ -5,7 +5,7 @@ import {predictText} from './qwen.mjs'
 import {storyAgent} from './story.mjs'
 import {request,bindTrainer,resetTrainer} from './extension.mjs'
 import {agent} from './auto.mjs'
-import {connected,disconnect} from './extension.mjs'
+import {connected,disconnect,onBridgeLost} from './extension.mjs'
 import {createInterface} from 'node:readline/promises'
 
 import {readFileSync} from 'node:fs'
@@ -124,7 +124,26 @@ export async function desktop({connect,open,state,suggest,collect,press,demo}){
   log(message)
   
  }})
- let exitTrain=false
+ let exitTrain=false,manualTrainer='',connectionEpoch=0
+ onBridgeLost(()=>{
+  connectionEpoch++
+  if(!listening||closing)return
+  verified=false;oldBridge=false
+  stop()
+  daily.configure(null,{})
+  account=manualTrainer
+  if(!account)resetTrainer()
+  send({bridgeLost:true,manualTrainer})
+  log('Chrome disconnected · jobs stopped. Reconnect the extension to verify the trainer.')
+ })
+ async function refreshRoster(initial){
+  const alive=()=>!cancel&&verified&&!closing
+  try{await refreshTeam(initial)}catch(e){log('Team refresh · '+e.message)}
+  if(!alive())return
+  try{await hunt.scan(alive)}catch(e){
+   if(alive())send({pcError:e.message,message:'PC scan · '+e.message+' · use Refresh PC to retry'})
+  }
+ }
  function stop(){exitTrain=false;cancel=true;follow=false;daily.stop();if(training.status().running)training.stop();if(story.status().running)story.stop();if(auto.status().running)auto.stop()}
  function update(){
   const link=demo?listening:connected()
@@ -136,7 +155,7 @@ export async function desktop({connect,open,state,suggest,collect,press,demo}){
   }
   const a=auto.status()
   if(!daily.status().running&&!demo&&verified&&link&&!probing&&!closing&&!task&&!a.running&&!a.busy&&Date.now()>=nextProbe){
-   if((story.status().running||training.status().running)&&Date.now()>=nextTeam){nextTeam=Date.now()+auto.status().interval*1000;void overview()}
+   if((story.status().running||training.status().running||task==='hunt')&&Date.now()>=nextTeam){nextTeam=Date.now()+auto.status().interval*1000;void overview()}
    probing=true;nextProbe=Date.now()+5000
    daily.probe().then(()=>{
     if(!cancel&&verified&&daily.berryDue())void command({op:'fruit'})
@@ -151,6 +170,7 @@ export async function desktop({connect,open,state,suggest,collect,press,demo}){
   }
   if(link&&!oldBridge&&!verified&&!task&&!checking){
    checking=true
+   const epoch=connectionEpoch
    const verify=async()=>{
     if(!demo&&!account){
      let detected
@@ -159,14 +179,14 @@ export async function desktop({connect,open,state,suggest,collect,press,demo}){
       if(e.message==='Unsupported operation'){oldBridge=true;log('Update and reload PokeLocal Bridge, then reconnect.');return}
       throw e
      }
-     if(!listening||!connected()||closing)return
+     if(epoch!==connectionEpoch||!listening||!connected()||closing)return
      bindTrainer(detected)
      account=detected
     }
     return read()
    }
    verify().then(async s=>{
-    if(!s)return
+    if(!s||epoch!==connectionEpoch)return
     if(closing||!listening||(!demo&&!connected()))return
     if(demo){verified=true;return}
     if(s.bridgeVersion!==version){oldBridge=true;log('Reload PokeLocal Bridge '+version+' in chrome://extensions and reconnect');return}
@@ -174,7 +194,7 @@ export async function desktop({connect,open,state,suggest,collect,press,demo}){
     send({detectedTrainer:account})
     verified=true;legacy=false;nextTeam=Date.now()+15000;task='loading team';cancel=false
     log('Trainer verified · Bridge '+(s.bridgeVersion||'older version'))
-    try{await refreshTeam(true);await hunt.scan(()=>!cancel&&verified)}catch(e){log('Team · '+e.message+' · will retry on Auto or Refresh Team')}
+    try{await refreshRoster(true)}
     finally{task=''}
    }).catch(e=>log(e.message)).finally(()=>{setTimeout(()=>checking=false,3000)})
   }
@@ -200,6 +220,7 @@ export async function desktop({connect,open,state,suggest,collect,press,demo}){
    daily.configure(null,flags)
    if(op==='connect'){
     account=(trainer||'').trim().replace(/\s/g,'')
+    manualTrainer=account
     if(account)bindTrainer(account)
     else resetTrainer()
     if(demo)await open();else await connect()
@@ -234,7 +255,7 @@ export async function desktop({connect,open,state,suggest,collect,press,demo}){
    else if(op==='training'&&!demo)training.start(keep,priority,buddy)
    else if(op==='story'&&!demo)story.start(region,queue)
    else if(op==='auto'){initialize=true;daily.reset();auto.setIntervalSeconds(interval??10);auto.start()}
-   else if(op==='teamRefresh'&&!demo)await refreshTeam()
+   else if(op==='teamRefresh'&&!demo)await refreshRoster(false)
    else if(op==='sections')await scan(()=>!cancel)
    else if(op==='suggest'){
     const {prediction}=await suggest()
@@ -248,7 +269,7 @@ export async function desktop({connect,open,state,suggest,collect,press,demo}){
      await press(label);log('Clicked '+label);await read()
     }else log('Button unavailable')
    }
-  }catch(e){if(op==='hunt')send({hunt:cancel?'Stopped':'Paused · '+e.message});log(e.code==='EADDRINUSE'?'Another controller is connected. Type quit in the old Browser.cmd window, then click Connect again.':e.message)}
+  }catch(e){if(op==='collection')send({pcError:e.message});if(op==='hunt')send({hunt:cancel?'Stopped':'Paused · '+e.message});log(e.code==='EADDRINUSE'?'Another controller is connected. Type quit in the old Browser.cmd window, then click Connect again.':e.message)}
   finally{task='';update()}
  }
  const input=createInterface({input:process.stdin})

@@ -43,7 +43,7 @@ export function storyAgent({prepare,upkeep,read,request,log,review,sleep=wait,in
  async function tick(){
   busy=true
   try{
-   if(upkeep)await upkeep(()=>running)
+   if(upkeep)await upkeep(()=>running,false,true)
    if(!running)return
    let s=await get();checks++
    const prompts=['太棒了！','点击继续','返回战斗'].filter(x=>s.available.includes(x))

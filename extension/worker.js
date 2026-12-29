@@ -411,7 +411,7 @@ function servicePage(expected,cmd){
  const result=controls.find(b=>(/^太棒了[!！]?$/.test(name(b))||name(b)==='重新加载'&&/有新版本/.test(document.body.innerText))&&onTop(b))
  function reveal(){
   if(result||screen!=='adventure'||!document.body.innerText.includes('继续'))return
-  const isContinue=b=>/^(?:点击|点按|轻触)?继续[！!。…]*$/.test(name(b))
+  const isContinue=b=>/^(?:点击|点按|轻触)?(?:任意位置|任意地方|屏幕任意位置)?继续[！!。…]*$/.test(name(b))
   const hints=[...new Set([...controls.filter(isContinue),...q('body *').filter(b=>!b.childElementCount&&/继续/.test(b.textContent)&&visible(b)&&isContinue(b)).map(b=>b.closest('button,[role=button]')||b)])]
   for(const hint of hints){
    if(!isContinue(hint)||hint.matches(':disabled,[aria-disabled=true],.disabled'))continue
@@ -423,12 +423,28 @@ function servicePage(expected,cmd){
     const text=box.innerText
     if(/购买|支付|花费|消耗|放弃|是否|确认|选择|使用道具|钻石|金币|付费|覆盖存档|交换|释放/.test(text)||
        shown('button,[role=button],input,select,a[href],[class*=cost]',box).some(b=>b!==hint&&!b.contains(hint)&&!hint.contains(b)))break
-    if(!/精灵球|送给|赠送|获得|收下|进化|孵化|Lv\.?\s*\d+|已捕获|捕获成功|捕捉成功|图鉴|徽章|道馆|馆主|战胜|击败|胜利|挑战成功|通关|等级\s*\d+/i.test(text)&&!/^点击继续/.test(name(hint)))continue
+    if(!/精灵球|送给|赠送|获得|收下|进化|孵化|Lv\.?\s*\d+|已捕获|捕获成功|捕捉成功|图鉴|徽章|道馆|馆主|战胜|击败|胜利|挑战成功|通关|等级\s*\d+/i.test(text)&&!/^点击.*继续/.test(name(hint)))continue
+    if(cmd?.story&&/^点击.*继续/.test(name(hint))&&!hint.closest('button,[role=button]')&&onTop(box)){
+     const rect=box.getBoundingClientRect()
+     if(rect.width>=innerWidth*0.8&&rect.height>=innerHeight*0.8)return {box,hint:box}
+    }
     return {box,hint}
    }
   }
  }
- const gift=reveal()
+ function fossilReward(){
+  if(!cmd?.story||screen!=='adventure'||result||!document.body.innerText.includes('化石'))return
+  for(const box of shown('.modal,dialog,[role=dialog],[aria-modal=true],.overlay,.mon-card,[class*=fossil],[style*=fixed]')){
+   const text=box.innerText
+   if(!/化石/.test(text)||!/选择|挑选|选取|选一个|选一块|二选一|任选|选哪/.test(text))continue
+   if(/购买|支付|花费|消耗|放弃|是否|确认|使用道具|钻石|金币|付费|交换|出售|释放|₽|💎/.test(text)||box.querySelector('input,select,[class*=cost]'))continue
+   const choices=shown('button,[role=button],[data-fossil]',box).filter(el=>/化石/.test(name(el)+' '+(el.querySelector('img')?.alt||''))||el.hasAttribute('data-fossil'))
+   if(choices.length<2)continue
+   const hint=choices.find(el=>!el.matches(':disabled,[aria-disabled=true],.disabled')&&onTop(el))
+   if(hint)return {box,hint}
+  }
+ }
+ const gift=fossilReward()||reveal()
  const prompt=gift?.box||result&&(result.closest('.modal,dialog,[role=dialog],.mon-card,.map-region')||result.parentElement.parentElement)
  const modal=prompt||conflict||shown('dialog,[role=dialog],[aria-modal=true],.mon-card').at(-1)
  const area=prompt||conflict||picker||(modal?.contains(detail)?detail:modal)||detail||root
@@ -607,7 +623,15 @@ function servicePage(expected,cmd){
  const battleLines=cmd?.huntRead?window.pokeLocalBattle?.lines.splice(0)||[]:[]
  const enemy=document.querySelector('#enemy-slot img[data-id],#enemy-slot img[src*="pokemon/"]')
  const enemyId=Number(enemy?.dataset.id||enemy?.src.match(/\/(\d+)\.(?:gif|webp|png)/)?.[1]||0)
- return {battleLines,enemyId,battle,news,screen,layer,key,body,target,berries,expedition,portraits,signature,access,badges,cards,shiny,actions:Object.fromEntries([...actions].map(([k,b])=>[k,actionName(k,b)]))}
+ const meter=selector=>{
+  if(!cmd?.huntRead||screen!=='adventure'||!enemyId)return null
+  const bar=document.querySelector('#enemy-slot .mini-hp '+selector+' > div')
+  const width=bar?.style.width
+  if(!width?.endsWith('%')||!visible(bar.parentElement))return null
+  const value=parseFloat(width)
+  return value>=0&&value<=100?Math.round(value*10)/10:null
+ }
+ return {battleLines,enemyId,bossHP:meter('.hp:not(.rage)'),bossRage:meter('.hp.rage'),battle,news,screen,layer,key,body,target,berries,expedition,portraits,signature,access,badges,cards,shiny,actions:Object.fromEntries([...actions].map(([k,b])=>[k,actionName(k,b)]))}
 }
 
 async function teamSnapshot(expected){
@@ -628,28 +652,37 @@ async function teamSnapshot(expected){
  const regions=await Promise.all(all('#screen-map .rg[data-rg]').map(async b=>{
   const count=b.querySelector('.rg-caught')?.textContent.match(/([\d,]+)\s*\/\s*([\d,]+)/)
   const badges=Array.from(b.querySelectorAll('.rg-badges .pbadge'))
-  const owned=badges.map(el=>{
-   const style=getComputedStyle(el)
-   return !/(?:^|\s)(off|dim|locked|empty|missing|faded|muted|unowned|grey|gray|lost|no)(?:\s|$)/i.test(el.className)&&!el.matches('[data-owned=false],[data-owned="0"]')&&!/grayscale\((?:1|100%)\)/.test(style.filter)&&Number(style.opacity)>=0.8
+  const gyms=b.matches('.active')?all('#screen-map .mp-row.gym-bg[data-ch]').filter(row=>row.querySelector('.pbadge')):[]
+  const owned=badges.map((el,i)=>{
+   if(!b.matches('.open')||b.matches('.locked,[disabled]'))return false
+   if(gyms.length===badges.length&&gyms[i])return gyms[i].matches('.done')
+   if(el.matches('[data-owned=false],[data-owned="0"]')||Array.from(el.classList).some(k=>!['pbadge','owned','done','earned','on'].includes(k)))return false
+   for(let node=el;node!==b;node=node.parentElement){
+    const style=getComputedStyle(node)
+    if(/grayscale\((?!0\))/.test(style.filter)||Number(style.opacity)<0.8)return false
+   }
+   return true
   })
   const region={name:b.querySelector('.rg-top b')?.textContent.trim(),owned,caught:count?Number(count[1].replaceAll(',','')):null,total:count?Number(count[2].replaceAll(',','')):null}
-  const file=badges[0]?.getAttribute('style')?.match(/assets\/badges\/[\w-]+\.png/)?.[0]
-  if(file){
-   try{
-    const img=new Image()
-    img.src=new URL(file,location.origin+'/').href
-    await Promise.race([img.decode(),new Promise(resolve=>setTimeout(resolve,1300))])
-    if(img.naturalWidth){
-     const c=document.createElement('canvas')
-     c.width=16*badges.length;c.height=16
-     const ctx=c.getContext('2d')
-     badges.forEach((el,i)=>{
-      const index=Number(el.getAttribute('style')?.match(/var\(--z\)\s*\*\s*(\d+)/)?.[1]??i)
-      ctx.drawImage(img,index*16,0,16,16,i*16,0,16,16)
-     })
-     if(ctx.getImageData(0,0,c.width,16).data.some(x=>x))region.strip=c.toDataURL().split(',')[1]
+  if(badges.length){
+   const c=document.createElement('canvas')
+   c.width=16*badges.length;c.height=16
+   const ctx=c.getContext('2d'),images=new Map()
+   await Promise.all(badges.map(async(el,i)=>{
+    const style=el.getAttribute('style')||''
+    const file=(style+' '+getComputedStyle(el).backgroundImage).match(/assets\/badges\/[\w-]+\.png/)?.[0]
+    if(!file)return
+    if(!images.has(file)){
+     const img=new Image()
+     img.src=new URL(file,location.origin+'/').href
+     images.set(file,Promise.race([img.decode().then(()=>img),new Promise(resolve=>setTimeout(resolve,1300))]).catch(()=>null))
     }
-   }catch{}
+    const img=await images.get(file)
+    if(!img?.naturalWidth)return
+    const index=img.naturalWidth===16?0:Number(style.match(/var\(--z\)\s*\*\s*(\d+)/)?.[1]??i)
+    ctx.drawImage(img,index*16,0,16,16,i*16,0,16,16)
+   }))
+   try{if(ctx.getImageData(0,0,c.width,16).data.some(x=>x))region.strip=c.toDataURL().split(',')[1]}catch{}
   }
   return region
  }))
@@ -676,8 +709,16 @@ async function teamSnapshot(expected){
   return {id,name,out:b.matches('.run'),floor}
  })
  const underground=count&&bays.length?{remaining:Number(count[1]),total:Number(count[2]),bays}:null
- const wallet=all('#topbar .side-wallet .side-money').map(el=>({
-  title:el.title,amount:el.innerText.replace(/[^\d,]/g,''),png:png(el.querySelector('img'),36)
- })).filter(x=>x.title&&x.amount)
+ const labels={money:'宝可梦币',coin:'代币',bp:'对战点数',shard:'碎片'}
+ const balances=new Map()
+ for(const el of all('#topbar .side-money,.side-wallet .side-money')){
+  const cash=el.querySelector('#money')
+  const title=labels[cash?'money':el.dataset.cur]||el.title
+  const value=(cash||el.querySelector('b')||el).textContent
+  const amount=value.match(/\d(?:[\d,.\u202f\u00a0]*\d)?(?:万|亿|[KMB])?/i)?.[0]
+  if(!amount||!Object.values(labels).includes(title)||balances.has(title)&&!el.checkVisibility())continue
+  balances.set(title,{title,amount,png:png(el.querySelector('img'),36)})
+ }
+ const wallet=[...balances.values()]
  return {trainer:expected,dex:dex?dex[1]+' / '+dex[2]:null,regions,party,items,underground,wallet,source:active&&useRail?'Adventure':'Game'}
 }

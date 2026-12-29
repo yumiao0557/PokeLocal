@@ -112,7 +112,7 @@ export function planTeam({party,pc},targets,story,boss,owned=[],strict=false){
  return selected
 }
 export function hunts({request,daily,send,log,sleep=delay}){
- async function scan(alive,back=true,review){
+ async function scan(alive,back=true,review,captureId){
   const {read,go}=daily.session(alive)
   const original=await read()
   if(original.layer!=='root')throw Error('Close the open dialog before checking PC')
@@ -120,6 +120,8 @@ export function hunts({request,daily,send,log,sleep=delay}){
   try{
    const mons=await request('training',{op:'collection'})
    const ids=collected(mons)
+   // A verified capture ends the battle. Never let returning to it cancel the queue.
+   if(captureId&&ids.includes(captureId))back=false
    const report={caught:ids,raidCore:raidReadiness(mons),raidIssues:routeIssues(mons)}
    send(report)
    review?.(report)
@@ -245,18 +247,18 @@ export function hunts({request,daily,send,log,sleep=delay}){
   if(!target)throw Error('Select a Legendary')
   const {read,go}=daily.session(alive)
   const check=async(ended)=>{
-   const owned=await scan(alive,!ended)
+   const owned=await scan(alive,!ended,null,id)
+   if(owned.includes(id))send({news:'✓ '+target.name+' · confirmed in PC',captured:id})
    if(ended||owned.includes(id))await daily.betweenRaids(alive)
    if(!owned.includes(id)){
     if(ended&&ctx?.armed)await preset(ctx.raid,alive)
     return false
    }
-   send({news:'✓ '+target.name+' · confirmed in PC',captured:id})
    return owned
   }
   const initial=ctx&&!ctx.armed?locationOf(await request('inspect')):null
   let issues=[]
-  const inventory=await scan(alive,true,report=>{issues=report.raidIssues[id]})
+  const inventory=await scan(alive,true,report=>{issues=report.raidIssues[id]},forward?id:null)
   if(inventory.includes(id)){
    if(forward)return inventory
    throw Error(target.name+' already in PC')
@@ -287,7 +289,7 @@ export function hunts({request,daily,send,log,sleep=delay}){
    return request('story',{op:'hunt',...target,...args})
   }
   let lineupWait=0,attempts=0,last=''
-  const status=text=>{if(text!==last){send({hunt:text});log(text);last=text}}
+  const status=text=>{if(text!==last){send({hunt:text,raidAttempt:attempts});log(text);last=text}}
   while(alive()){
    await go(await read(),'map')
    const map=await request('inspect')
@@ -316,6 +318,7 @@ export function hunts({request,daily,send,log,sleep=delay}){
    status(target.name+' · '+target.region+' · '+(action.action||spot.action)+' · attempt '+(++attempts))
    const roaming=target.kind==='roam'
    const started=Date.now()
+   let escapedAt=null,lastVitals='',zoneBossSeen=false
    let nextCheck=started+30000,seenNotice=false,seenTarget=false,defeatedAt=null
    let previousChapter='',reason='',missingSince=null,breakoutAt=null,lastStep=0,progressAt=started
    while(alive()){
@@ -323,6 +326,13 @@ export function hunts({request,daily,send,log,sleep=delay}){
     const battle=await read(true)
     if(!['adventure','map'].includes(battle.screen)||battle.layer!=='root')throw Error('Check raid prompt')
     const page=await request('inspect')
+    const zone=!roaming&&battle.screen==='adventure'&&page.chapter?.includes('传说区域')&&page.chapter.includes(target.name)
+    const wave=zone&&page.chapter.match(/第\s*(\d+)\s*步\s*[/／]\s*共\s*(\d+)\s*步/)
+    const atBoss=battle.enemyId===id
+    if(atBoss&&zone)zoneBossSeen=true
+    const vitals={hp:atBoss?battle.bossHP??null:null,rage:atBoss?battle.bossRage??null:null}
+    const signature=JSON.stringify(vitals)
+    if(signature!==lastVitals){send({raidVitals:vitals});lastVitals=signature}
     const chapter=page.chapter?.match(/(关都|城都|丰缘|神奥|合众|卡洛斯)\s*·?\s*第\s*(\d+)\s*章/)
     const current=chapter?.[0]
     const outside=chapter&&(chapter[1]!==target.region||spot.chapter&&Number(chapter[2])!==spot.chapter)
@@ -344,6 +354,12 @@ export function hunts({request,daily,send,log,sleep=delay}){
     if(battle.enemyId===id){seenTarget=true;missingSince=null}
     for(const line of messages){
      const named=line.includes(target.name)
+     // A lingering escape message can still be visible at the start of the next wave.
+     if(zone&&named&&/逃走|逃跑|逃脱|逃掉|逃了/.test(line)){
+      if(zoneBossSeen)escapedAt??=Date.now()
+      continue
+     }
+     if(zone&&wave&&!zoneBossSeen&&Number(wave[1])<Number(wave[2])&&named&&/倒下|击败|击倒/.test(line)&&!caught.test(line))continue
      if(named&&/出现|遭遇|遇到|野生|倒下|击败|击倒/.test(line))seenTarget=true
      if(named){
       const [before,after]=line.split(target.name)
@@ -360,7 +376,7 @@ export function hunts({request,daily,send,log,sleep=delay}){
     }
     // Allow catch animations and further throws before checking a vanished encounter.
     if(breakoutAt!==null&&Date.now()-breakoutAt>=8000)reason||='ball breakout'
-    if(roaming&&seenTarget&&!battle.enemyId){
+    if(seenTarget&&!battle.enemyId){
      missingSince??=Date.now()
      if(Date.now()-missingSince>=8000)reason||=breakoutAt===null?'encounter disappeared':'ball breakout'
     }
@@ -369,7 +385,28 @@ export function hunts({request,daily,send,log,sleep=delay}){
     if(returned||battle.screen==='map'||page.chapterInfo.complete)reason||='returned from raid'
     const news=(battle.news||[]).filter(x=>x.includes(target.name))
     const notice=!seenNotice&&news.some(x=>/捕获|捕捉|抓到/.test(x)&&!flee.test(x))
-    if(reason||notice||(!roaming&&Date.now()>=nextCheck)){
+    // A fixed zone may restart itself before the result message disappears.
+    // A capture signal always takes priority over an escape or a wave reset.
+    if(escapedAt!==null&&zone&&!notice&&reason!=='checking capture'){
+     if(wave&&Number(wave[1])>=1&&Number(wave[1])<Number(wave[2])&&!atBoss){
+      if(await daily.betweenRaids(alive)){
+       if(ctx?.armed)await preset(ctx.raid,alive)
+       await daily.home(alive)
+      }
+      escapedAt=defeatedAt=missingSince=breakoutAt=null
+      seenTarget=zoneBossSeen=false
+      reason=''
+      nextCheck=Date.now()+30000
+      status(target.name+' · zone restarted automatically · attempt '+(++attempts))
+      continue
+     }
+     if(Date.now()-escapedAt<6000)continue
+     reason='zone escape · no automatic restart'
+    }
+    // A zone battle can last minutes. Check the PC on a result, or as a
+    // fallback when the visible enemy can no longer confirm ongoing combat.
+    const fallback=!roaming&&!battle.enemyId&&Date.now()>=nextCheck
+    if(reason||notice||fallback){
      if(notice)seenNotice=true
      if(roaming&&reason){
       status(target.name+' · '+reason+' · opening 进度')
@@ -398,7 +435,7 @@ export function hunts({request,daily,send,log,sleep=delay}){
    if(step<0)throw Error('Select a Legendary')
    while(alive()){
     const target=route[step]
-    send({huntStep:target.step,hunt:'Checking '+target.name+' · step '+target.step})
+    send({huntStep:target.step,raidVitals:{},raidAttempt:0,hunt:'Checking '+target.name+' · step '+target.step})
     const owned=await run(target.id,suggested,alive,ctx,options?.continueRaid)
     if(!owned||!alive())return
     const next=options?.continueRaid?route.findIndex((t,i)=>i>step&&!owned.includes(t.id)):-1

@@ -17,6 +17,7 @@ pushd work
 call npm ci --omit=dev --ignore-scripts --no-fund --no-audit
 if errorlevel 1 goto failed
 popd
+.venv\Scripts\python.exe work\fetch_sprites.py
 echo Ready. Open PokeLocal.cmd and load the extension folder in Chrome.
 exit /b 0
 :tools

@@ -4,9 +4,9 @@ An unofficial Windows dashboard for [PokeCatch](https://pokecatch-online.app/). 
 
 **[Download the Windows ZIP](https://github.com/yumiao0557/PokeLocal/releases/latest/download/PokeLocal-Windows.zip)**
 
-## Updating to 2.5.0
+## Updating to 2.5.1
 
-Stop the previous dashboard and close it. Extract the new ZIP and run Setup.cmd. In Chrome, remove the previous unpacked PokeLocal Bridge if the folder changed, then load the new extension folder. Refresh the game tab. The dashboard and Chrome extension must both show **2.5.0**. Start the dashboard before turning on the bridge.
+Stop the previous dashboard and close it. Extract the new ZIP and run Setup.cmd. In Chrome, remove the previous unpacked PokeLocal Bridge if the folder changed, then load the new extension folder. Refresh the game tab. The dashboard and Chrome extension must both show **2.5.1**. Start the dashboard before turning on the bridge.
 
 The dashboard reads the trainer ID from the game header. If you switch accounts, disconnect and reconnect. Story mode handles routine catch and gym result prompts. You can also dismiss them manually.
 
@@ -47,3 +47,7 @@ npm test
 ## References
 
 Team and route planning draw on the [progression guide](https://eeeeeeeedison.github.io/pokecatch-online-guide/guide/progression-teams) and [legendary route guide](https://eeeeeeeedison.github.io/pokecatch-online-guide/guide/legendary-route). Species and type references include [PokéAPI](https://github.com/PokeAPI/pokeapi). This project is independent of the game and its creators.
+
+Setup.cmd downloads 67 legendary portraits from the [PokeCatch Online Guide](https://eeeeeeeedison.github.io/pokecatch-online-guide/guide/legendary-route) using its [form IDs](https://github.com/eeeeeeeedison/pokecatch-online-guide/blob/main/docs/.vitepress/theme/utils/sprite.ts). Rerun Setup.cmd to retry missing portraits. Restart PokeLocal and reload the extension in Chrome after upgrading.
+
+安装时会从攻略站下载 67 张传说宝可梦图片。缺图时可重新运行 Setup.cmd。更新后请重启程序并在 Chrome 扩展管理页面重新加载扩展。

@@ -14,28 +14,37 @@ const child=spawn(process.execPath,['--input-type=module','-e',`
  await desktop({connect:()=>listen(17559,true),state:()=>request('inspect'),demo:false})
 `],{stdio:['pipe','pipe','inherit']})
 const timer=setTimeout(()=>child.kill(),8000)
-let peer,verified=false
+let peer,verified=[],scans=0
+const trainers=['测试#321','Example#432']
 try{
  child.stdin.write(JSON.stringify({op:'connect',trainer:''})+'\n')
  for await(const line of createInterface({input:child.stdout})){
   const update=JSON.parse(line)
-  if(update.info?.listening&&!peer){
+  if(update.info?.listening&&!peer||update.bridgeLost){
+   const name=trainers[verified.length]
    peer=new WebSocket('ws://127.0.0.1:17559',{origin:'chrome-extension://'+id})
    peer.on('message',raw=>{
     const m=JSON.parse(raw)
-    assert.equal(m.trainer,m.op==='identify'?'':'测试#321')
-    const data=m.op==='identify'?'测试#321':m.op==='inspect'?{verified:true,bridgeVersion:version,screen:'adventure',text:'',available:[]}:null
-    peer.send(JSON.stringify({id:m.id,data,error:data?undefined:'End simulated scan'}))
+    assert.equal(m.trainer,m.op==='identify'?'':name)
+    let data,error
+    if(m.op==='identify')data=name
+    else if(m.op==='inspect')data={verified:true,bridgeVersion:version,screen:'team',text:'',available:[]}
+    else if(m.op==='service')data={screen:'team',layer:'root',body:'',actions:{},cards:{},badges:[]}
+    else if(m.op==='training'&&m.label.op==='collection'){scans++;data=[{id:145,name:'闪电鸟',level:100}]}
+    else error='Simulated unavailable panel'
+    peer.send(JSON.stringify({id:m.id,data,error}))
    })
   }
-  if(update.detectedTrainer){
-   assert.equal(update.detectedTrainer,'测试#321')
-   verified=true
-   break
+  if(update.detectedTrainer)verified.push(update.detectedTrainer)
+  if(update.caught){
+   assert.deepEqual(update.caught,[145])
+   if(scans===2)break
+   peer.close()
   }
  }
- assert(verified)
- console.log('Blank trainer to verified desktop session PASS')
+ assert.deepEqual(verified,trainers)
+ assert.equal(scans,2)
+ console.log('Auto trainer, reconnect and independent PC scan PASS')
 }finally{
  clearTimeout(timer)
  peer?.terminate()

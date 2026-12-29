@@ -308,3 +308,112 @@ for(const target of route.slice(0,2)){
  assert.equal(tries,2);assert.equal(active,1)
  console.log(target.kind+' · deferred hatch, reward, dispatch and resume PASS')
 }
+
+// One Start command. The step counter changes during preflight and both captures
+// arrive as live notifications while the Adventure screen is still open.
+{
+ let panel='adventure',step=5,rejected=0,reads=0
+ const launches=[],captured=[]
+ const request=async(op,args)=>{
+  assert(++reads<100)
+  if(op==='inspect')return {screen:panel,chapter:'合众 · 第1章',chapterInfo:{region:'合众'}}
+  if(op==='training'){
+   if(args.op==='collection')return route.filter(t=>![641,642].includes(t.id)||launches.includes(t.id))
+   if(args.op==='preset')return {active:2,available:[2]}
+  }
+  if(op==='story'){
+   if(args.action==='launch'){
+    launches.push(args.id);panel='adventure';return {clicked:true}
+   }
+   return {selected:true,seconds:60,key:'55',chapter:1}
+  }
+  if(args.click){
+   if(args.click==='go-adventure'&&launches.length===1)assert.fail('Returned to previous raid after catch')
+   if(args.click==='go-adventure'&&step===5){
+    step++;rejected++;throw Error('Control changed · go-adventure')
+   }
+   panel=args.click.slice(3)
+  }
+  return {screen:panel,layer:'root',body:'',badges:[],cards:{},
+   news:args.huntRead&&launches.length?[route.find(t=>t.id===launches.at(-1)).name+' 捕获成功']:[],
+   actions:{'go-team':'队伍/电脑','go-map':'进度','go-adventure':'第'+step+'步'}}
+ }
+ const sleep=async()=>{}
+ const daily=services({request,sleep,log:()=>{}})
+ const agent=hunts({request,daily,sleep,send:e=>{if(e.captured)captured.push(e.captured)},log:()=>{}})
+ await agent.run(641,false,()=>true,{continueRaid:true,raidPreset:2,returnPreset:2})
+ assert.equal(rejected,1)
+ assert.deepEqual(launches,[641,642])
+ assert.deepEqual(captured,launches)
+ console.log('Single Start · 龙卷云 → 雷电云 with changing Adventure label PASS')
+}
+
+{
+ let panel='adventure',frames=0,battling=false,pcReads=0
+ const target=route.find(t=>t.id===145)
+ const request=async(op,args)=>{
+  if(op==='inspect')return {screen:panel,chapter:'关都 · 第10章',chapterInfo:{region:target.region}}
+  if(op==='training'){
+   if(args.op==='collection'){
+    assert(!battling||frames>=52,'PC scan interrupted visible boss')
+    pcReads++
+    return battling?[target]:[]
+   }
+   return {active:1,available:[1]}
+  }
+  if(op==='story'){
+   if(args.action==='launch'){battling=true;panel='adventure';return {clicked:true}}
+   return {key:'Z145',selected:true,seconds:null}
+  }
+  if(args.click)panel=args.click.slice(3)
+  if(args.huntRead)frames++
+  assert(frames<55)
+  return {screen:panel,layer:'root',enemyId:145,news:frames>=52?['🏆 你捕获了闪电鸟！']:[],
+   cards:{},badges:[],body:'',actions:{'go-team':'team','go-map':'map','go-adventure':'home'}}
+ }
+ const original=Date.now
+ Date.now=()=>original()+frames*1500
+ const sleep=async()=>{}
+ const daily=services({request,sleep,log:()=>{}})
+ try{
+  const agent=hunts({daily,request,sleep,send:()=>{},log:()=>{}})
+  assert(await agent.run(145,false,()=>true,{raidPreset:1,returnPreset:1}))
+  assert.equal(pcReads,2)
+ }finally{Date.now=original}
+ console.log('78-second Zapdos encounter without mid-battle PC navigation PASS')
+}
+
+{
+ let panel='adventure',frames=0,battling=false,pcReads=0,launches=0
+ const target=route.find(t=>t.id===144)
+ const request=async(op,args)=>{
+  if(op==='inspect')return {screen:panel,chapter:battling&&frames<6?'传说区域 · 双子岛 急冻鸟 第'+(frames===3?1:frames===4?2:5)+'步 / 共5步':'关都 · 第10章',chapterInfo:{region:target.region}}
+  if(op==='training'){
+   if(args.op==='collection'){
+    assert(!battling||frames>=6,'PC scan interrupted visible boss')
+    pcReads++
+    return battling?[target]:[]
+   }
+   return {active:1,available:[1]}
+  }
+  if(op==='story'){
+   if(args.action==='launch'){launches++;battling=true;panel='adventure';return {clicked:true}}
+   return {key:'Z144',selected:true,seconds:null}
+  }
+  if(args.click)panel=args.click.slice(3)
+  if(args.huntRead)frames++
+  assert(frames<55)
+  return {screen:panel,layer:'root',enemyId:frames===3?0:frames===4?20:144,battleLines:[2,3,4].includes(frames)?["急冻鸟挣脱后逃走了！","急冻鸟倒下了！"]:[],news:frames>=6?['🏆 你捕获了急冻鸟！']:[],
+   cards:{},badges:[],body:'',actions:{'go-team':'team','go-map':'map','go-adventure':'home'}}
+ }
+ const original=Date.now
+ Date.now=()=>original()+frames*1500
+ const sleep=async()=>{}
+ const daily=services({request,sleep,log:()=>{}})
+ try{
+  const agent=hunts({daily,request,sleep,send:()=>{},log:()=>{}})
+  assert(await agent.run(144,false,()=>true,{raidPreset:1,returnPreset:1}))
+  assert.equal(pcReads,2);assert.equal(launches,1)
+ }finally{Date.now=original}
+ console.log('Articuno automatic zone restart with stale escape text PASS')
+}

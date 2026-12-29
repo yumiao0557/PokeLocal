@@ -48,6 +48,19 @@ try{
  assert.equal(await p.evaluate(()=>window.clicks),2)
  await render('是否消耗钻石获得奖励')
  assert(!('dismiss' in (await request('service',{})).actions))
+ await p.evaluate(()=>{
+  const main=document.querySelector('main')
+  main.innerHTML='<div class="modal">请选择一块化石<button disabled>甲壳化石</button><button>贝壳化石</button></div>'
+  main.querySelector('button:last-child').onclick=()=>{
+   main.innerHTML='<div class="overlay" style="position:fixed;inset:0"><span style="pointer-events:none">点击继续</span></div>'
+   main.firstChild.onclick=e=>{if(e.target===main.firstChild)main.innerHTML=''}
+  }
+ })
+ assert(!('dismiss' in (await request('service',{})).actions))
+ assert.equal((await svc.session(()=>true,true).read()).layer,'root')
+ assert.equal(await p.locator('main').innerHTML(),'')
+ await p.evaluate(()=>document.querySelector('main').innerHTML='<div class="modal">购买请选择化石<button>甲壳化石</button><button>贝壳化石</button></div>')
+ assert(!('dismiss' in (await request('service',{story:true})).actions))
  await render('道馆挑战成功','继续',true)
  let polls=0
  const agent=storyAgent({interval:10,sleep:async()=>{},log:()=>{},upkeep:async()=>{
