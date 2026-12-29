@@ -1,0 +1,16 @@
+{
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "name": "PokeLocal Bridge",
+  "action": {
+    "default_title": "Connect or disconnect this PokeCatch tab"
+  },
+  "version": "2.4.0",
+  "manifest_version": 3,
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuWepb2W2BHcL//sR44O1DWgJq0YQG9gfZJAB7P52GDmrOmgjDP1dT7QpmSRQtg/vkC9C6e3dVLZliqjuAygiHgCQKAM8ZgIliZo7EMseZF/+5A/Dqz8AzArGc8Z87WKP9pwJBXYNsap5enEq2eRE0qfF2hR8Ayktf1T3PbOoyRg9rTty/MmBMjrQl2liYXA5wRIzeyN60cvG4odNT52BzEa0GZbwhCEcWUqdVJKifWMSKoGKCE1PgpHxSkch+kcGKK10giDLhFo14Bah6GFbxK6pcelg6iRleMP35ZiVczvb7WOkXv1cCuobvmmXPO5ZAoDkHouro72OUPa51XAuCwIDAQAB",
+  "background": {
+    "service_worker": "worker.js"
+  }
+}

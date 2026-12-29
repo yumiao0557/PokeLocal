@@ -1,0 +1,292 @@
+import {readFileSync} from 'node:fs'
+import {setTimeout as delay} from 'node:timers/promises'
+const data=path=>JSON.parse(readFileSync(new URL(path,import.meta.url),'utf8'))
+export const {route,league}=data('./routes.json')
+const {types}=data('./matchups.json'),species=data('../assets/species.json')
+const norm=n=>n.replace(/[✨★\s]/g,'').replaceAll('(','（').replaceAll(')','）').replace(/^(.+)（超级）$/,'超级$1')
+const families='皮卡丘 雷丘|鲤鱼王 暴鲤龙|蛋蛋 椰蛋树|小磁怪 三合一磁怪 自爆磁怪|独角犀牛 钻角犀兽|火球鼠 火岩鼠 火暴兽|墨海马 海刺龙 刺龙王|迷你龙 哈克龙 快龙|尼多兰 尼多娜 尼多后|火稚鸡 力壮鸡 火焰鸡|海星星 宝石海星|小火焰猴 猛火猴 烈焰猴|雪笠怪 暴雪王|黑暗鸦 乌鸦头头|伊布 冰伊布|水水獭 双刃丸 大剑鬼|始祖小鸟 始祖大鸟|百合根娃娃 裙儿小姐|功夫鼬 师父鼬|黑眼鳄 混混鳄 流氓鳄|烛光灵 灯火幽灵 水晶灯火灵|火狐狸 长尾火狐 妖火红狐|利欧路 路卡利欧 超级路卡利欧|朝北鼻 大朝北鼻|伊布 水伊布'.split('|').map(x=>x.split(' '))
+const pathTo=n=>{
+ const row=families.find(f=>f.includes(norm(n)))
+ return row?row.slice(0,row.indexOf(norm(n))+1):[norm(n)]
+}
+export function collected(all){
+ return route.filter(r=>all.some(m=>m.id===r.id||norm(m.name)===norm(r.name))).map(r=>r.id)
+}
+export function planTeam({party,pc},targets,story){
+ const pool=[...party,...pc].filter(m=>!m.busy&&m.name&&m.level&&m.uid)
+ const selected=[],covered=new Set()
+ const elements=m=>types[m.id]||types[species[m.name]]||[]
+ const add=m=>{selected.push(m);elements(m).forEach(t=>covered.add(t))}
+ for(const name of targets){
+  const line=story?pathTo(name):[norm(name)]
+  const found=pool.filter(m=>line.includes(norm(m.name))&&!selected.some(x=>x.uid===m.uid))
+   .sort((a,b)=>line.indexOf(norm(b.name))-line.indexOf(norm(a.name))||b.level-a.level)[0]
+  if(found)add(found)
+  else if(!story)throw Error('Suggested team missing '+name+' · choose Current team or free this member')
+ }
+ while(selected.length<6){
+  let best,top=-Infinity
+  for(const [rank,m] of pool.entries()){
+   if(selected.some(x=>norm(x.name)===norm(m.name)))continue
+   const score=elements(m).filter(t=>!covered.has(t)).length*22+m.level*.3-rank
+   if(score>top){top=score;best=m}
+  }
+  if(!best)break
+  add(best)
+ }
+ return selected
+}
+export function hunts({request,daily,send,log,sleep=delay}){
+ async function scan(alive,back=true){
+  const {read,go}=daily.session(alive)
+  const original=await read()
+  if(original.layer!=='root')throw Error('Close the open dialog before checking PC')
+  let page=await go(original,'team')
+  try{
+   const ids=collected(await request('training',{op:'collection'}))
+   send({caught:ids});return ids
+  }finally{if(back&&alive())await go(page,original.screen)}
+ }
+ async function compose(targets,story,alive){
+  const {go,read}=daily.session(alive)
+  await go(await read(),'team')
+  const train=async(op,args={})=>{
+   if(!alive())throw Error('Stopped')
+   return request('training',{op,priority:'能力',...args})
+  }
+  for(let n=0;n<4;n++){if((await train('sort')).sorted)break;await sleep(350)}
+  let roster=await train('roster')
+  const plan=planTeam(roster,targets,story)
+  log('Lineup · '+plan.map(m=>m.name).join(' / '))
+  const wanted=new Set(plan.map(m=>m.uid))
+  for(const m of plan){
+   if(roster.party.some(p=>p.uid===m.uid))continue
+   const slot=roster.party.findIndex(p=>!wanted.has(p.uid))
+   if(slot<0)throw Error('Party changed')
+   const args={slot,uid:m.uid,name:m.name,order:roster.party.map(x=>x.uid)}
+   const result=await train('compose',args)
+   if(result.query){
+    await sleep(400)
+    try{await train('compose',{...args,query:result.query})}
+    finally{await request('training',{op:'clearSearch',query:result.query})}
+   }
+   await sleep(550);roster=await train('roster')
+   if(roster.party[slot]?.uid!==m.uid)throw Error('Check swap for '+m.name)
+  }
+  if(!story){
+   for(const [slot,m] of plan.slice(0,targets.length).entries()){
+    if(roster.party[slot].uid===m.uid)continue
+    await train('reorder',{slot,uid:m.uid,order:roster.party.map(x=>x.uid)})
+    await sleep(500);roster=await train('roster')
+    if(roster.party[slot]?.uid!==m.uid)throw Error('Check suggested lead order')
+   }
+  }else for(const target of targets){
+   const path=pathTo(target)
+   for(let step=0;step<path.length-1;step++){
+    const m=roster.party.find(p=>norm(p.name)===path[step])
+    if(!m||path[step+1].startsWith('超级'))continue
+    const args={uid:m.uid,order:roster.party.map(x=>x.uid),next:path[step+1],direct:m.name!=='伊布'}
+    await train('evolveOpen',args);await sleep(350)
+    const result=await train('evolve',args)
+    await sleep(450);await read()
+    await train('evolveClose',args);await sleep(300)
+    roster=await train('roster')
+    if(!result.skipped&&!roster.party.some(x=>x.uid===m.uid&&norm(x.name)===args.next))throw Error('Check evolution for '+m.name)
+   }
+  }
+  await go(await read(),'map')
+ }
+ const prepare=(region,alive)=>compose(league[region],true,alive)
+ const locationOf=s=>{
+  const m=s.chapter?.match(/(关都|城都|丰缘|神奥|合众|卡洛斯)\s*·?\s*第\s*(\d+)\s*章/)
+  if(!m)return null
+  const league=/四天王|联盟冠军|宝可梦联盟/.test(s.chapter)||m[1]==='关都'&&+m[2]>=10&&+m[2]<=14
+  return {region:m[1],num:+m[2],league}
+ }
+ async function preset(number,alive,setup){
+  const {go,read}=daily.session(alive)
+  await go(await read(),'team')
+  const get=()=>request('training',{op:'preset'})
+  const {active,available}=await get()
+  if(setup){
+   setup.raid=number||active
+   setup.back=setup.returnPreset||active
+   if(!available.includes(setup.raid)||!available.includes(setup.back))throw Error('Choose saved, unlocked presets for Raid and Return')
+   setup.armed=true
+   number=setup.raid
+  }
+  if(!alive())throw Error('Stopped')
+  if(active!==number){
+   await request('training',{op:'preset',from:active,select:number})
+   for(let i=0;i<10;i++){
+    await sleep(250)
+    if(!alive())throw Error('Stopped')
+    if((await get()).active===number)return
+   }
+   throw Error('Could not verify preset '+number)
+  }
+ }
+ async function restore(ctx){
+  const alive=ctx.connected||(()=>true)
+  if(!alive())throw Error('Disconnected before preset restoration')
+  const {region,num,league}=ctx.origin
+  const same=s=>{
+   const loc=locationOf(s)
+   return loc?.region===region&&(league?loc.league:loc.num===num)
+  }
+  const inspect=()=>request('inspect')
+  await preset(ctx.back,alive)
+  const {go,read}=daily.session(alive)
+  if(!same(await inspect())){
+   await go(await read(),'map')
+   let map=await inspect()
+   if(map.chapterInfo.region!==region){
+    await request('story',{op:'region',region});await sleep(500);map=await inspect()
+   }
+   const row=map.chapterInfo.chapters.find(c=>league?c.key==='L':c.num===num)
+   if(!row||row.locked||map.chapterInfo.region!==region)throw Error('Original battle not available')
+   const command={op:'restoreBattle',region,key:row.key}
+   if(!row.selected){await request('story',{...command,action:'select'});await sleep(400)}
+   await request('story',{...command,action:'resume'});await sleep(650)
+  }
+  await daily.home(alive)
+  const state=await inspect()
+  if(state.screen!=='adventure'||!same(state))throw Error('Check original battle in '+region)
+  const message='Restored preset '+ctx.back+' · '+region+' '+(league?'League':'Ch. '+num)
+  log(message);send({hunt:message})
+ }
+ async function run(id,suggested,alive,ctx){
+  const target=route.find(r=>r.id===id)
+  if(!target)throw Error('Select a Legendary')
+  const {read,go}=daily.session(alive)
+  const check=async(ended)=>{
+   const owned=await scan(alive,!ended)
+   if(ended||owned.includes(id))await daily.betweenRaids(alive)
+   if(!owned.includes(id)){
+    if(ended&&ctx?.armed)await preset(ctx.raid,alive)
+    return false
+   }
+   send({news:'✓ '+target.name+' · confirmed in PC',captured:id})
+   return owned
+  }
+  if((await scan(alive)).includes(id))throw Error(target.name+' already in PC')
+  if(ctx?.armed)await preset(ctx.raid,alive)
+  else if(ctx){
+   ctx.origin=locationOf(await request('inspect'))
+   if(!ctx.origin)throw Error('Open your original Adventure battle before starting a preset raid')
+   await preset(ctx.raidPreset,alive,ctx)
+   log('Raid preset '+ctx.raid+' · return to '+ctx.back+' in '+ctx.origin.region)
+  }
+  if(suggested){
+   await compose(target.team,false,alive)
+   send({hunt:target.name+' · suggested team ready'})
+  }
+  const cmd=async args=>{
+   if(!alive())throw Error('Stopped')
+   return request('story',{op:'hunt',...target,...args})
+  }
+  let attempts=0,last='',waiting=0
+  const status=text=>{if(text!==last){send({hunt:text});log(text);last=text}}
+  while(alive()){
+   await go(await read(),'map')
+   const map=await request('inspect')
+   if(map.chapterInfo.region!==target.region){
+    await cmd({op:'region'});await sleep(450)
+   }
+   let spot=await cmd({})
+   if(spot.missing&&target.kind==='zone')throw Error(target.name+' · zone unavailable. Check prerequisites and active region.')
+   if(spot.missing||spot.seconds!==null&&spot.seconds<=0){
+    status(target.name+' · '+target.region+' · '+(spot.missing?'waiting for location or unlock':'waiting for move · '+spot.seconds+' s'))
+    if(await daily.betweenRaids(alive)&&ctx?.armed)await preset(ctx.raid,alive)
+    await sleep(5000);continue
+   }
+   const key=spot.key
+   if(!spot.selected){await cmd({action:'select',key});await sleep(400);spot=await cmd({})}
+   if(!spot.selected||spot.key!==key){await sleep(1200);continue}
+   let action
+   try{action=await cmd({action:'launch',key})}
+   catch(e){
+    if(!/^Waiting for (重新开始|重玩本章)/.test(e.message)||++waiting>8)throw e
+    status(target.name+' · '+e.message)
+    await sleep(700);continue
+   }
+   waiting=0
+   if(!action.clicked){await sleep(2000);continue}
+   status(target.name+' · '+target.region+' · '+(action.action||spot.action)+' · attempt '+(++attempts))
+   const roaming=target.kind==='roam'
+   const started=Date.now()
+   let nextCheck=started+30000,seenNotice=false,seenTarget=false,defeatedAt=null
+   let previousChapter='',reason=''
+   while(alive()){
+    await sleep(roaming?650:1500)
+    const battle=await read(true)
+    if(!['adventure','map'].includes(battle.screen)||battle.layer!=='root')throw Error('Check raid prompt')
+    const page=await request('inspect')
+    const chapter=page.chapter?.match(/(关都|城都|丰缘|神奥|合众|卡洛斯)\s*·?\s*第\s*(\d+)\s*章/)
+    const current=chapter?.[0]
+    const outside=chapter&&(chapter[1]!==target.region||spot.chapter&&Number(chapter[2])!==spot.chapter)
+    const returned=roaming&&current&&((previousChapter&&current!==previousChapter)||outside&&Date.now()-started>4000)
+    if(current&&!outside)previousChapter=current
+    const messages=[...battle.battleLines||[],battle.battle,battle.resultText].filter(Boolean)
+    const flee=/逃走|逃跑|逃脱|逃掉|逃离|溜走|跑掉|跑了|捕获失败|捕捉失败|没能捕|未能捕|挣脱|fled|ran away/i
+    const caught=/捕获成功|捕捉成功|成功捕获|成功捕捉|抓到了|捉到了/
+    if(battle.enemyId===id)seenTarget=true
+    for(const line of messages){
+     const named=line.includes(target.name)
+     if(named&&/出现|遭遇|遇到|野生|倒下|击败|击倒/.test(line))seenTarget=true
+     if(named){
+      const [before,after]=line.split(target.name)
+      if(/击败了?$|击倒了?$|打败了?$|战胜了?$/.test(before.trim())||/^\s*(?:已经|已)?倒下/.test(after))defeatedAt??=Date.now()
+     }
+     if((named||seenTarget||!roaming)&&flee.test(line)&&!/挣脱/.test(line))reason='escaped'
+     if((named||seenTarget||!roaming)&&caught.test(line))reason='checking capture'
+     if(/挑战结束|挑战失败|全军覆没|本章结束|挑战成功|战斗结束/.test(line))reason||='battle ended'
+    }
+    if(seenTarget&&battle.enemyId&&battle.enemyId!==id)reason||='next opponent'
+    if(defeatedAt!==null&&Date.now()-defeatedAt>=4000&&(battle.enemyId!==id||Date.now()-defeatedAt>=8000))reason||='target defeated'
+    if(returned||battle.screen==='map'||page.chapterInfo.complete)reason||='returned from raid'
+    const news=(battle.news||[]).filter(x=>x.includes(target.name))
+    const notice=!seenNotice&&news.some(x=>/捕获|捕捉|抓到/.test(x)&&!flee.test(x))
+    if(reason||notice||(!roaming&&Date.now()>=nextCheck)){
+     if(notice)seenNotice=true
+     if(reason)status(target.name+' · '+reason+' · checking PC')
+     const owned=await check(Boolean(reason))
+     if(owned)return owned
+     if(reason)break
+     nextCheck=Date.now()+30000
+    }
+   }
+   if(alive())status(target.name+' · not caught · locating next attempt')
+  }
+ }
+ return {scan,prepare,async run(id,suggested,alive,options){
+  const ctx=options&&!suggested?{...options}:null
+  let completed=false
+  try{
+   let step=route.findIndex(t=>t.id===id)
+   if(step<0)throw Error('Select a Legendary')
+   while(alive()){
+    const target=route[step]
+    send({huntStep:target.step,hunt:'Checking '+target.name+' · step '+target.step})
+    const owned=await run(target.id,suggested,alive,ctx)
+    if(!owned||!alive())return
+    const next=options?.continueRaid?route.findIndex((t,i)=>i>step&&!owned.includes(t.id)):-1
+    if(next<0){
+     if(!ctx)await daily.home(alive)
+     completed=true
+     send({huntDone:true,hunt:options?.continueRaid?'Route finished':'Captured '+target.name})
+     return true
+    }
+    log('Next uncaught target · '+route[next].name)
+    step=next
+   }
+  }
+  finally{
+   try{await request('service',{stopHunt:true})}catch{}
+   if(ctx?.armed&&(completed||!alive())){
+    try{await restore(ctx)}catch(e){log('Return incomplete · '+e.message);throw e}
+   }
+  }
+ }}
+}
+
