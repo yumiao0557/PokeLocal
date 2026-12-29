@@ -201,12 +201,19 @@ export function services({request,log,onDone=()=>{},onNews=()=>{},sleep=delay,fi
   async function read(huntRead=false){
    let resultText=''
    const lines=[]
+   let lastDismiss='',adventure=false
    for(let i=0;i<8;i++){
     guard()
     const s=observe(await request('service',huntRead?{huntRead:true}:{}))
     if(huntRead){lines.push(...s.battleLines||[]);s.battleLines=lines}
     const k=['reload','dismiss'].find(a=>a in s.actions)
     if(!k)return resultText?{...s,resultText}:s
+    adventure=s.screen==='adventure'&&k==='dismiss'
+    if(adventure){
+     const token=s.key+'|'+s.actions[k]
+     if(lastDismiss===token)throw Error('Story prompt settling')
+     lastDismiss=token
+    }
     if(k==='dismiss')resultText+=s.body
     const passed=s.body.replace(/\s/g,'').match(/通过的层数[:：]?(\d+)/)
     if(s.screen==='raid'&&activeKind==='shiny'&&/捕获成功|成功捕获|成功捕捉/.test(s.body)){
@@ -216,7 +223,13 @@ export function services({request,log,onDone=()=>{},onNews=()=>{},sleep=delay,fi
      factory(runIndex+1,runIndex,+passed[1]);load().finished=runIndex+1
      writeFileSync(file,JSON.stringify(book));runIndex=null
     }
-    guard();await request('service',{key:s.key,label:s.actions[k],click:k})
+    guard()
+    try{await request('service',{key:s.key,label:s.actions[k],click:k})}
+    catch(e){
+     if(!adventure||!/^Control changed · dismiss|^Covered control · dismiss/.test(e.message))throw e
+     await sleep(250)
+     continue
+    }
     note(s.actions[k])
     await sleep(k==='reload'?1500:400)
     if(k==='reload'){
@@ -226,7 +239,7 @@ export function services({request,log,onDone=()=>{},onNews=()=>{},sleep=delay,fi
      }
     }
    }
-   throw Error('Review repeated game prompt')
+   throw Error(adventure?'Story prompt settling':'Review repeated game prompt')
   }
   async function click(s,k,record){
    guard()

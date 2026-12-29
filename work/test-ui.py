@@ -1,3 +1,5 @@
+import sys
+sys.argv.append('--no-connect')
 import os
 os.environ['QT_QPA_PLATFORM']='offscreen'
 from dashboard import QApplication, Window, QProcess
@@ -7,6 +9,9 @@ w.show()
 app.processEvents()
 try:
     assert w.trainer.text()==''
+    assert '2.5.0' in w.windowTitle()
+    w.detected('Test#123')
+    assert w.trainer.text()=='Test#123'
     assert w.targets.count()==67
     w.targets.setCurrentRow(3)
     w.markCaught([481,380])

@@ -3,11 +3,13 @@ import {services} from './dailies.mjs'
 import {trainingAgent} from './training.mjs'
 import {predictText} from './qwen.mjs'
 import {storyAgent} from './story.mjs'
-import {request,bindTrainer} from './extension.mjs'
+import {request,bindTrainer,resetTrainer} from './extension.mjs'
 import {agent} from './auto.mjs'
 import {connected,disconnect} from './extension.mjs'
 import {createInterface} from 'node:readline/promises'
 
+import {readFileSync} from 'node:fs'
+const version=JSON.parse(readFileSync(new URL('../extension/manifest.json',import.meta.url),'utf8')).version
 export async function desktop({connect,open,state,suggest,collect,press,demo}){
  const send=data=>process.stdout.write(JSON.stringify(data)+'\n')
  let nextProbe=0,probing=false,nextTeam=0
@@ -118,7 +120,7 @@ export async function desktop({connect,open,state,suggest,collect,press,demo}){
   log(message)
   
  }})
- const training=trainingAgent({upkeep,read,request,log:message=>{
+ const training=trainingAgent({onCore:(raidCore,raidIssues)=>send({raidCore,raidIssues}),upkeep,read,request,log:message=>{
   log(message)
   
  }})
@@ -149,10 +151,27 @@ export async function desktop({connect,open,state,suggest,collect,press,demo}){
   }
   if(link&&!oldBridge&&!verified&&!task&&!checking){
    checking=true
-   read().then(async s=>{
+   const verify=async()=>{
+    if(!demo&&!account){
+     let detected
+     try{detected=await request('identify')}
+     catch(e){
+      if(e.message==='Unsupported operation'){oldBridge=true;log('Update and reload PokeLocal Bridge, then reconnect.');return}
+      throw e
+     }
+     if(!listening||!connected()||closing)return
+     bindTrainer(detected)
+     account=detected
+    }
+    return read()
+   }
+   verify().then(async s=>{
+    if(!s)return
     if(closing||!listening||(!demo&&!connected()))return
     if(demo){verified=true;return}
-    if(s.bridgeVersion!=='2.4.1'){oldBridge=true;log('Reload PokeLocal Bridge 2.4.1 in chrome://extensions and reconnect');return}
+    if(s.bridgeVersion!==version){oldBridge=true;log('Reload PokeLocal Bridge '+version+' in chrome://extensions and reconnect');return}
+    daily.configure(account)
+    send({detectedTrainer:account})
     verified=true;legacy=false;nextTeam=Date.now()+15000;task='loading team';cancel=false
     log('Trainer verified · Bridge '+(s.bridgeVersion||'older version'))
     try{await refreshTeam(true);await hunt.scan(()=>!cancel&&verified)}catch(e){log('Team · '+e.message+' · will retry on Auto or Refresh Team')}
@@ -168,7 +187,7 @@ export async function desktop({connect,open,state,suggest,collect,press,demo}){
   if(op==='interval'){auto.setIntervalSeconds(interval);update();return}
   if(op==='stop'||op==='quit'){daily.configure(null,flags);stop();closing=op==='quit';update();return}
   if(op==='flags'||op==='fruit'){daily.configure(null,flags);if(op==='flags')return}
-  if(['daily','weekly','hunt','story'].includes(op)&&auto.status().running){
+  if(['daily','weekly','hunt','story','raidTrain'].includes(op)&&auto.status().running){
    task='switching';cancel=false
    while(auto.status().busy&&!cancel)await new Promise(r=>setTimeout(r,100))
    task=''
@@ -178,9 +197,12 @@ export async function desktop({connect,open,state,suggest,collect,press,demo}){
   if(task||daily.status().running||daily.status().busy||training.status().running||training.status().busy||story.status().running||story.status().busy||auto.status().busy||auto.status().running||closing)return
   task=op;cancel=false;update()
   try{
-   daily.configure(op==='connect'?(trainer||'').replace(/\s/g,''):null,flags)
+   daily.configure(null,flags)
    if(op==='connect'){
-    bindTrainer(trainer||'');account=(trainer||'').replace(/\s/g,'');if(demo)await open();else await connect()
+    account=(trainer||'').trim().replace(/\s/g,'')
+    if(account)bindTrainer(account)
+    else resetTrainer()
+    if(demo)await open();else await connect()
     listening=true;log(demo?'Offline demo': 'Click PokeLocal Bridge on the game tab in Chrome.')
    }else if(op==='disconnect'){stop();verified=listening=false;disconnect()}
    else if(!verified)throw Error('Connect the game first')
@@ -203,6 +225,12 @@ export async function desktop({connect,open,state,suggest,collect,press,demo}){
     }
    }
    else if(op==='collection'&&!demo)await hunt.scan(()=>!cancel&&verified)
+   else if(op==='raidTrain'&&!demo){
+    let ready=false
+    await hunt.scan(()=>!cancel&&verified,true,report=>{ready=report.raidCore.some(m=>m.level>0&&m.level<100&&!m.busy)})
+    if(!ready)send({hunt:'No available raid trainees · check missing or busy members'})
+    else if(!cancel&&verified)training.start(keep,priority,buddy,true)
+   }
    else if(op==='training'&&!demo)training.start(keep,priority,buddy)
    else if(op==='story'&&!demo)story.start(region,queue)
    else if(op==='auto'){initialize=true;daily.reset();auto.setIntervalSeconds(interval??10);auto.start()}

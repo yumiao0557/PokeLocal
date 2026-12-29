@@ -69,7 +69,7 @@ function inspectPage(label,panel,story,expected,training){
    if(screen!=='team'||danger||dialogs.length||document.querySelector('#pc-search')?.value||document.querySelector('#pc-shiny.on,#pc-fav.on,#pc-sf .sf-f.on'))return {error:'Open Team and clear filters first'}
    const all=[...document.querySelectorAll('#team-slots .slot.filled,#pc-grid .pc-cell[data-uid]')].filter(shown).map(readMon)
    if(!all.length)return {error:'PC not loaded'}
-   return all.map(({name,id})=>({name,id}))
+   return all.map(({name,id,busy,level},i)=>({name,id,busy,level,inParty:i<6}))
   }
   if(['evolveOpen','evolve','evolveClose','buddyOpen','buddySet','buddyClose'].includes(training.op)){
    const slots=[...document.querySelectorAll('#team-slots .slot.filled')].filter(shown)
@@ -157,15 +157,66 @@ function inspectPage(label,panel,story,expected,training){
   if(!src||!dst||training.op==='swap'&&party[idx].level!==100||party.some((m,i)=>m.uid!==training.order?.[i]))return fail('Lineup changed')
   const m=readMon(src)
   if(training.op!=='reorder'&&(m.busy||!m.level||training.op==='swap'&&m.level>=100||m.name!==training.name||party.some((x,i)=>i!==idx&&x.name===m.name)))return fail('Trainee unavailable')
-  src.scrollIntoView({block:'nearest',behavior:'instant'})
-  const center=b=>{const r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]}
-  const [x,y]=center(src),[u,v]=center(dst)
-  if(!src.contains(document.elementFromPoint(x,y))||!dst.contains(document.elementFromPoint(u,v))){
-   if(training.op==='reorder'||!search||training.query)return fail('PC card or party slot covered')
+  // The party bar can shrink or stick over the PC grid during a scroll.
+  function point(el){
+   const r=el.getBoundingClientRect()
+   let l=Math.max(0,r.left),t=Math.max(0,r.top),right=Math.min(innerWidth,r.right),bottom=Math.min(innerHeight,r.bottom)
+   for(let p=el.parentElement;p&&p!==document.body;p=p.parentElement){
+    const style=getComputedStyle(p),box=p.getBoundingClientRect()
+    if(style.overflowX!=='visible'){l=Math.max(l,box.left);right=Math.min(right,box.right)}
+    if(style.overflowY!=='visible'){t=Math.max(t,box.top);bottom=Math.min(bottom,box.bottom)}
+   }
+   if(right-l<6||bottom-t<6)return null
+   for(const fy of [.5,.25,.75,.12,.88])for(const fx of [.5,.25,.75]){
+    const x=l+(right-l)*fx,y=t+(bottom-t)*fy
+    if(el.contains(document.elementFromPoint(x,y)))return [x,y]
+   }
+   return null
+  }
+  const topOfTeam=()=>{
+   const root=document.scrollingElement
+   if(root?.scrollTop)root.scrollTo({top:0,behavior:'instant'})
+   const team=dst.closest('#team-slots')
+   if(team&&!point(dst))team.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
+  }
+  // The live PC uses document scrolling. Filter before moving the party off screen.
+  if(!training.layoutPass&&(training.query||training.op==='reorder'||!point(dst)||!point(src))){
+   topOfTeam()
+   if(training.op!=='reorder'&&search&&!training.query&&!point(src)){
+    const query=m.name.split(/[（(]/)[0].trim()
+    if(query){
+     search.value=query;search.dispatchEvent(new Event('input',{bubbles:true}))
+     return {query}
+    }
+   }
+   return {layoutPending:true}
+  }
+  let start=point(src),end=point(dst)
+  if(!start||!end){
+   const reveal=(el,block)=>el.scrollIntoView({block,inline:'nearest',behavior:'instant'})
+   if(!start)reveal(src,'nearest')
+   if(!point(dst))reveal(dst,'center')
+   if(!point(src)){
+    reveal(src,'center')
+    if(!point(dst))reveal(dst,'center')
+   }
+   // Re-read the trainer, team order and card IDs after layout settles.
+   if(!training.layoutPass)return {layoutPending:true}
+   start=point(src);end=point(dst)
+  }
+  if(!start||!end){
+   if(training.op==='reorder'||!search||training.query)
+    {
+     const el=!start?src:dst,r=el.getBoundingClientRect()
+     const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
+     const detail=' · y='+Math.round(r.y)+' h='+Math.round(r.height)+' view='+innerHeight+' scroll='+Math.round(scrollY)+' hit='+(hit?.classList?.[0]||hit?.tagName||'offscreen')
+     return fail((!start?(training.op==='reorder'?'Source slot':'PC card')+' · '+m.name:'Party slot '+(idx+1))+' covered or outside view · drag skipped'+detail)
+    }
    const query=m.name.split(/[（(]/)[0].trim()
    search.value=query;search.dispatchEvent(new Event('input',{bubbles:true}))
    return {query}
   }
+  const [x,y]=start,[u,v]=end
   const emit=(target,type,a,b)=>target.dispatchEvent(new PointerEvent(type,{pointerId:1,pointerType:'mouse',isPrimary:true,clientX:a,clientY:b,bubbles:true,cancelable:true,buttons:type==='pointerup'?0:1,button:type==='pointermove'?-1:0}))
   emit(src,'pointerdown',x,y)
   for(let j=1;j<=8;j++)emit(src,'pointermove',x+(u-x)*j/8,y+(v-y)*j/8)
@@ -208,7 +259,12 @@ function inspectPage(label,panel,story,expected,training){
     matches=candidates.filter(b=>!b.querySelector('[class*=cost]')&&!/支付|购买|消耗|花费/.test(b.title))
     if(matches.length!==1)return {error:'Waiting for '+(here?'重新开始':'重玩本章')+' · '+key}
    }
-   else if(story.kind==='zone'&&map.querySelector('.lz-mons .lz-mon:not(.free)'))return {error:'Clear the saved zone lineup to use the Adventure team'}
+   else if(story.kind==='zone'&&result.selected&&go.length===1&&go[0].dataset.zone===String(story.id)&&
+    [...map.querySelectorAll('.lz-mons .lz-mon:not(.free):not(.empty)')].some(slot=>{
+     const zone=slot.closest('[data-zone]')?.dataset.zone
+     return shown(slot)&&(!zone||zone===String(story.id))&&
+      (slot.dataset.uid||slot.dataset.teamUid||slot.querySelector('img[data-id],img[src*="pokemon/"]')||/Lv\.?\s*\d+/i.test(slot.innerText))
+    }))return {error:'Saved zone lineup visible for '+story.name+' · review this zone before using the Adventure team'}
    else if(result.selected&&go.length===1&&(story.kind==='zone'?go[0].dataset.zone===String(story.id):go[0].dataset.go===key)&&/^(重玩本章|重玩章节|开始冒险|开始本章|挑战|开始挑战|再次挑战|挑战传说宝可梦|继续本章|继续冒险|出发)$/.test(result.action)&&!go[0].querySelector('[class*=cost]'))matches=go
   }
   else if(story.op==='region')matches=regions.filter(b=>clean(b).split(' ')[0]===story.region)
@@ -290,11 +346,26 @@ function inspectPage(label,panel,story,expected,training){
  }
  return {source:'Chrome extension DOM',trainingSorts,rail,chapterInfo,screen,visibility:document.visibilityState,verified:true,blocked,chapter:document.querySelector('#side-chapter')?.innerText,elements:elements.slice(0,400),buttons:buttons.slice(0,150),available,text:text.slice(0,5000)}
 }
+function identifyTrainer(){
+ if(location.origin!=='https://pokecatch-online.app')return null
+ const buttons=[...document.querySelectorAll('#trainer-btn')].filter(b=>b.checkVisibility({opacityProperty:true,visibilityProperty:true})&&b.getClientRects().length)
+ if(buttons.length!==1)return null
+ return buttons[0].innerText.replace(/\s/g,'').match(/^[^#]{1,40}#\d{1,12}(?!\d)/)?.[0]||null
+}
 async function handle(tab,req){
- if(!['inspect','click','panel','story','training','service','overview'].includes(req.op))throw Error('Unsupported operation')
+ if(!['identify','inspect','click','panel','story','training','service','overview'].includes(req.op))throw Error('Unsupported operation')
  const current=await chrome.tabs.get(tab.id)
  if(!current.url?.startsWith(site)||current.windowId!==tab.windowId)throw Error('Select the original game tab')
+ if(req.op==='identify'){
+  const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:identifyTrainer})
+  if(!result)throw Error('Open the signed-in game and wait for the trainer name')
+  return result
+ }
  const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:req.op==='overview'?teamSnapshot:req.op==='service'?servicePage:inspectPage,args:req.op==='overview'?[req.trainer]:req.op==='service'?[req.trainer,req.label]:[req.op==='click'?req.label:null,req.op==='panel'?req.label:null,req.op==='story'?req.label:null,req.trainer,req.op==='training'?req.label:null]})
+ if(req.op==='training'&&result?.layoutPending&&!req.label.layoutPass){
+  await new Promise(resolve=>setTimeout(resolve,350))
+  return handle(tab,{...req,label:{...req.label,layoutPass:true}})
+ }
  if(!result||result.error)throw Error(result?.error||'Unable to read game')
  if(req.op==='inspect')result.bridgeVersion=chrome.runtime.getManifest().version
  return result
@@ -331,19 +402,30 @@ function servicePage(expected,cmd){
  const picker=shown('.evt-x')[0]?.closest('.map-region')
  const detail=shown('.rh-pn-x',root)[0]?.closest('.map-region')
  const conflict=screen==='underground'&&shown('.modal').find(b=>/仍然派出/.test(b.innerText))
- const result=shown('button,[role=button]').find(b=>/^太棒了[!！]?$/.test(name(b))||name(b)==='重新加载'&&/有新版本/.test(document.body.innerText))
- // Gift and story reveals can use plain text inside a clickable overlay.
+ // Prefer the foreground result card over the previous reveal behind it.
+ const controls=shown('button,[role=button]')
+ const onTop=b=>{
+  const r=b.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
+  return hit&&b.contains(hit)
+ }
+ const result=controls.find(b=>(/^太棒了[!！]?$/.test(name(b))||name(b)==='重新加载'&&/有新版本/.test(document.body.innerText))&&onTop(b))
  function reveal(){
-  if(result||screen!=='adventure'||!document.body.innerText.includes('点击继续'))return
-  const hints=q('body *').filter(b=>!b.childElementCount&&/^点击继续[！!。…]*$/.test(clean(b.textContent))&&visible(b))
-  if(hints.length!==1)return
-  const hint=hints[0]
-  for(let box=hint.parentElement;box&&box!==document.body&&box!==root;box=box.parentElement){
-   if(!box.matches('.modal,dialog,[role=dialog],[aria-modal=true]')&&!['fixed','absolute'].includes(getComputedStyle(box).position))continue
-   if(!/精灵球|送给|赠送|获得|收下|进化|孵化|Lv\.?\s*\d+/i.test(box.innerText))continue
-   if(/购买|支付|花费|消耗|放弃|是否|确认|选择|使用道具|钻石|金币|付费/.test(box.innerText)||
-      shown('button,[role=button],input,select,a[href],[class*=cost]',box).some(b=>!b.contains(hint)))return
-   return {box,hint}
+  if(result||screen!=='adventure'||!document.body.innerText.includes('继续'))return
+  const isContinue=b=>/^(?:点击|点按|轻触)?继续[！!。…]*$/.test(name(b))
+  const hints=[...new Set([...controls.filter(isContinue),...q('body *').filter(b=>!b.childElementCount&&/继续/.test(b.textContent)&&visible(b)&&isContinue(b)).map(b=>b.closest('button,[role=button]')||b)])]
+  for(const hint of hints){
+   if(!isContinue(hint)||hint.matches(':disabled,[aria-disabled=true],.disabled'))continue
+   const r=hint.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
+   if(!hit||(!hint.contains(hit)&&!hit.contains(hint)))continue
+   for(let box=hint.parentElement;box&&box!==document.body&&box!==root;box=box.parentElement){
+    if(!box.matches('.modal,dialog,[role=dialog],[aria-modal=true],.mon-card,.overlay')&&!['fixed','absolute'].includes(getComputedStyle(box).position))continue
+    if(!box.contains(hit))continue
+    const text=box.innerText
+    if(/购买|支付|花费|消耗|放弃|是否|确认|选择|使用道具|钻石|金币|付费|覆盖存档|交换|释放/.test(text)||
+       shown('button,[role=button],input,select,a[href],[class*=cost]',box).some(b=>b!==hint&&!b.contains(hint)&&!hint.contains(b)))break
+    if(!/精灵球|送给|赠送|获得|收下|进化|孵化|Lv\.?\s*\d+|已捕获|捕获成功|捕捉成功|图鉴|徽章|道馆|馆主|战胜|击败|胜利|挑战成功|通关|等级\s*\d+/i.test(text)&&!/^点击继续/.test(name(hint)))continue
+    return {box,hint}
+   }
   }
  }
  const gift=reveal()
@@ -454,11 +536,13 @@ function servicePage(expected,cmd){
  }
  if(gift)add("dismiss",gift.hint)
  else if(result&&!/确认购买|仍然派出|是否消耗|确认支付|仍要继续/.test(body))add(name(result)==='重新加载'?'reload':'dismiss',result)
- else if(/挑战结束|战斗结束|孵化成功|攻击结束|获得奖励/.test(body))by('dismiss',/^(好的|收下|点击继续|继续|知道了)[！!]?$/)
+ else if(!/是否|购买|消耗|支付|放弃|确认|选择|钻石|付费/.test(body)&&/挑战结束|战斗结束|孵化成功|攻击结束|获得奖励/.test(body))by('dismiss',/^(好的|收下|点击继续|继续|知道了)[！!]?$/)
  const shiny=screen==='team'?q('#pc-grid .pc-cell').filter(b=>b.querySelector('.shiny-mk,[aria-label="异色"],img[alt="异色"],img[src*="/shiny/"]')).map(b=>b.title.split(/\s*Lv\./i)[0].trim()).filter(Boolean):[]
  const layer=prompt||conflict?'dialog':picker?'picker':area===detail?'detail':modal?'dialog':'root'
  const count=clean(body).match(/今天的(?:挑战|攻击)[:：]?\d\/2/)?.[0]||''
- const key=screen+'/'+layer+'/'+(detail?.innerText.split('\n')[0]||'')+'/'+count+(expedition?.picker?'/'+expedition.picker+'/'+expedition.slots.map(m=>m.uid).join(','):'')
+ // A manual click can replace one 继续 card with another between read and click.
+ const promptKey=screen==='adventure'&&prompt?'/'+clean(body).slice(0,160):''
+ const key=screen+'/'+layer+promptKey+'/'+(detail?.innerText.split('\n')[0]||'')+'/'+count+(expedition?.picker?'/'+expedition.picker+'/'+expedition.slots.map(m=>m.uid).join(','):'')
  const target=cards.shiny?.match(/今日团体战[^\n]*\n([^\n]+)/)?.[1]?.trim()
  // A card's timer changes every second. Bind clicks to the event and species.
  const actionName=(k,b)=>k.startsWith('berry:')?k+'|'+b.classList.contains('on')+'|'+Number(b.querySelector('.bag-qty')?.textContent.replace(/\D/g,'')):['shiny','boss','candy'].includes(k)?k+(k==='shiny'?(target||'draw'):''):name(b)

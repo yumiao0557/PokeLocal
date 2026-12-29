@@ -48,9 +48,11 @@ export function storyAgent({prepare,upkeep,read,request,log,review,sleep=wait,in
    let s=await get();checks++
    const prompts=['太棒了！','点击继续','返回战斗'].filter(x=>s.available.includes(x))
    if(prompts.length){
-    if(prompts.length!==1||lastAction===prompts[0]||!here(s))throw Error('Review prompt')
+    if(prompts.length!==1||!here(s))throw Error('Review prompt')
     lastAction=prompts[0]
-    await change('click',lastAction,t=>!t.buttons.includes(lastAction))
+    try{await request('click',lastAction)}
+    catch(e){if(!/^Button unavailable|^Button covered or outside view/.test(e.message))throw e}
+    guard()
     note('Dismissed '+lastAction);due=0;return
    }
    lastAction=''
@@ -114,7 +116,12 @@ export function storyAgent({prepare,upkeep,read,request,log,review,sleep=wait,in
     launched=key;verifiedTransitions++;note('Verified '+region+' · '+n)
    }
    due=Date.now()+60000
-  }catch(e){if(running)stop('Paused: '+e.message)}
+  }catch(e){
+   if(running&&/^(Story prompt settling|Navigation covered|Control changed · dismiss|Covered control · dismiss)$/.test(e.message)){
+    note('Waiting for story prompt · checking again')
+    due=0
+   }else if(running)stop('Paused: '+e.message)
+  }
   finally{busy=false;if(running)timer=setTimeout(tick,interval)}
  }
  function start(name,follow=false){

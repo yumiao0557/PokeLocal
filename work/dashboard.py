@@ -7,6 +7,7 @@ ROOT=Path(__file__).resolve().parent.parent
 from PySide6.QtCore import Qt,QProcess,QTimer,QSize,QSettings
 from PySide6.QtGui import QImage,QFont,QIcon,QPainter,QPixmap,QColor,QPen
 from PySide6.QtWidgets import (QCheckBox,QApplication,QMainWindow,QWidget,QFrame,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QComboBox,QPlainTextEdit,QLineEdit,QListWidget,QListWidgetItem,QTabWidget,QGridLayout,QSpinBox,QSplitter,QStackedWidget,QProgressBar,QScrollArea)
+VERSION=json.loads((ROOT/'extension'/'manifest.json').read_text(encoding='utf-8-sig'))['version']
 DEMO='--demo' in sys.argv
 names=['进度','队伍/电脑','对战塔','地下通道','活动','消耗品']
 english=['Progress','Team & PC','Battle Tower','Underground','Events','Consumables']
@@ -109,12 +110,12 @@ def logo():
 class Window(QMainWindow):
  def __init__(self):
   super().__init__()
-  self.setWindowTitle('PokeLocal  /  Dashboard'+('   DEMO' if DEMO else ''))
+  self.setWindowTitle(f'PokeLocal {VERSION}  /  Dashboard'+('   DEMO' if DEMO else ''))
   self.setWindowIcon(QIcon(logo()));self.resize(1160,920);self.setMinimumSize(940,690)
   self.info={};self.report={};self.raw='';self.closing=False;self.buf=b'';self.connected=False
   base=QWidget();self.setCentralWidget(base);v=QVBoxLayout(base);v.setContentsMargins(22,18,22,18);v.setSpacing(6)
-  h=row(v);pic=label();pic.setPixmap(logo());h.addWidget(pic);h.addWidget(label('PokeLocal','title'));self.clock=label(clockText(datetime.now(paris)),'sub');h.addWidget(self.clock);h.addStretch()
-  h.addWidget(label('Trainer','sub'));self.trainer=QLineEdit();self.trainer.setPlaceholderText('Name#1234');self.trainer.setFixedWidth(150);h.addWidget(self.trainer)
+  h=row(v);pic=label();pic.setPixmap(logo());h.addWidget(pic);h.addWidget(label('PokeLocal','title'));h.addWidget(label('v'+VERSION,'sub'));self.clock=label(clockText(datetime.now(paris)),'sub');h.addWidget(self.clock);h.addStretch()
+  h.addWidget(label('Trainer','sub'));self.trainer=QLineEdit();self.trainer.setPlaceholderText('Auto from Chrome');self.trainer.setFixedWidth(150);h.addWidget(self.trainer)
   self.link=label('Offline','tag');h.addWidget(self.link)
   self.connectBtn=button(h,'Connect',lambda:self.send('disconnect' if self.info.get('listening') else 'connect',trainer=self.trainer.text().strip()),'primary')
   self.hint=label('Click Connect, then select PokeLocal Bridge on the Chrome game tab.','sub');self.hint.setWordWrap(True);v.addWidget(self.hint)
@@ -266,6 +267,13 @@ class Window(QMainWindow):
   self.exitTrain=button(h,'Exit now → Level 100',lambda:self.send('exitTrain'));self.exitTrain.hide()
   self.huntNote=label('Retries the selected target until caught or stopped.','sub');self.huntNote.setWordWrap(True);h.addWidget(self.huntNote,1)
   legendary.addWidget(label('Route order      /      Region and encounter      /      Target      /      Suggested lineup in lead order','sub'))
+  h=row(legendary,True)
+  self.raidCore=[];self.raidIssues={}
+  self.raidWarning=label('');self.raidWarning.setStyleSheet('color:#ff928b');self.raidWarning.setWordWrap(True);legendary.addWidget(self.raidWarning)
+  self.coreTitle=label('Raid prep · 0/4','tag');h.addWidget(self.coreTitle)
+  self.coreDetails=label('Refresh PC to check the opening raid team.','sub');self.coreDetails.setWordWrap(True);h.addWidget(self.coreDetails,1)
+  self.coreTrain=button(h,'Train raid team to Lv.100',self.trainCore,'primary')
+  self.coreTrain.setToolTip('Kanto League loop · replaces unpinned teammates, even below Lv.100. Uses Keep and Auto Buddy from Level 100. Normal forms only.')
   self.targets=QListWidget();self.caught=set();legendary.addWidget(self.targets,1)
   for t in guide['route']:
    wave='Final' if t['wave']==10 else 'Wave '+str(t['wave'])
@@ -283,10 +291,11 @@ class Window(QMainWindow):
   self.proc.readyReadStandardOutput.connect(self.receive)
   self.proc.readyReadStandardError.connect(lambda:self.note(bytes(self.proc.readAllStandardError()).decode('utf8','replace')[-400:]))
   self.proc.finished.connect(self.exited);self.proc.errorOccurred.connect(lambda:self.note(self.proc.errorString()))
+  if not DEMO and '--no-connect' not in sys.argv:self.proc.started.connect(lambda:self.send('connect',trainer=''))
   self.proc.start(shutil.which('node') or 'node',['work/bridge.mjs','--desktop']+(['--demo'] if DEMO else []))
   self.updateUI()
   self.towerClock=QTimer(self);self.towerClock.timeout.connect(self.refreshClock);self.towerClock.start(1000)
-  self.note('Enter your trainer name and #number, then Connect. Use Chrome with the Chinese game interface.')
+  self.note('Turn on PokeLocal Bridge in your signed-in game tab. Trainer ID will fill automatically.')
  def refreshRoute(self,*args):
   i=self.region.currentIndex()
   self.champs.setText('League priorities    '+'   ·   '.join(guide['league'][self.region.currentData()])+'    /    Auto evolve when free')
@@ -408,6 +417,17 @@ class Window(QMainWindow):
   event=d.get('tasks',{}).get(kind,{}) if ok and kind in ('shiny','candy') else {}
   self.partyTitle.setText({'shiny':'异色团体战','candy':'糖果工厂'}.get(kind,'Adventure') if event.get('team') else 'Adventure')
   self.drawParty(event.get('team') or self.teamData.get('party',[]))
+ def trainCore(self):
+  keep=[j for j,b in enumerate(self.pins) if b.isChecked()]
+  if len(keep)==6:
+   self.huntNote.setText('Unpin a slot in Level 100 first.');return
+  self.send('raidTrain',keep=keep,priority=self.priority.currentData(),buddy=self.buddy.isChecked())
+ def renderCore(self):
+  rows=self.raidCore
+  done=sum(m['level']==100 for m in rows)
+  self.coreTitle.setText('✓ Ready · 4/4' if done==4 else f'Raid prep · {done}/4')
+  self.coreDetails.setText('    ·    '.join(m['name']+' '+('Missing' if not m['level'] else 'Lv.'+str(m['level'])+(' (busy)' if m['busy'] else '')) for m in rows) or 'Refresh PC to check the opening raid team.')
+  self.coreTrain.setVisible(done!=4)
  def startRaid(self):
   row=self.targets.currentRow()
   if row<0:return
@@ -454,10 +474,14 @@ class Window(QMainWindow):
   if op in ('connect','disconnect'):
    for pic,amount,symbol in self.wallet.values():pic.setText(symbol);amount.setText('—')
   if op=='connect':
-   if not re.fullmatch(r'[^#]{1,40}#\d{1,12}', self.trainer.text().strip()):
+   if self.trainer.text().strip() and not re.fullmatch(r'[^#]{1,40}#\d{1,12}', self.trainer.text().strip()):
     self.note('Enter the trainer name and #number shown in the game.');return
+   self.raidCore=[];self.raidIssues={};self.renderCore()
    self.news.clear();self.markCaught([]);self.countCaught.setText('Checking PC…')
-   account=self.trainer.text().strip()
+  if op=='disconnect':self.trainer.clear()
+  if self.proc.state()!=QProcess.NotRunning:self.proc.write((json.dumps(dict(op=op,flags=self.preferences,**data))+'\n').encode())
+ def detected(self,account):
+   self.trainer.setText(account)
    self.raidKey='raid/last-'+account.encode().hex()
    saved=self.settings.value(self.raidKey,'')
    self.raidCursor=next((i for i,t in enumerate(guide['route']) if str(t['id'])==str(saved)),0)
@@ -466,7 +490,6 @@ class Window(QMainWindow):
    self.lastTrainer=account
    if self.teamData.get('trainer')!=account:self.teamData={};self.renderTeam({});self.saved.setText('Waiting for game')
 
-  if self.proc.state()!=QProcess.NotRunning:self.proc.write((json.dumps(dict(op=op,flags=self.preferences,**data))+'\n').encode())
  def receive(self):
   self.buf+=bytes(self.proc.readAllStandardOutput())
   while b'\n' in self.buf:
@@ -477,6 +500,10 @@ class Window(QMainWindow):
    if 'info' in d:
     refresh=not self.info.get('verified') and d['info'].get('verified') and self.tabs.currentIndex()==3
     self.info=d['info']
+   if 'detectedTrainer' in d:self.detected(d['detectedTrainer'])
+   if 'raidIssues' in d:self.raidIssues=d['raidIssues']
+   if 'raidCore' in d:self.raidCore=d['raidCore'];self.renderCore()
+   if 'detectedTrainer' in d:self.detected(d['detectedTrainer'])
    if 'caught' in d:self.markCaught(d['caught'])
    if 'hunt' in d:self.huntNote.setText(d['hunt'])
    if 'huntStep' in d:
@@ -486,6 +513,8 @@ class Window(QMainWindow):
    if 'huntDone' in d:self.activity.setCurrentIndex(1)
    if d.get('huntTraining'):self.tabs.setCurrentIndex(2)
    if 'news' in d:self.news.appendPlainText(d['news'])
+   if 'message' in d and d['message'].startswith(('Raid team ready','Raid prep paused')):self.huntNote.setText(d['message'])
+   if 'message' in d and d['message'].startswith('Paused:') and self.info.get('training',{}).get('focused'):self.huntNote.setText(d['message'])
    if 'message' in d:
     self.note(d['message'])
    if 'wallet' in d:
@@ -514,8 +543,8 @@ class Window(QMainWindow):
   self.link.setText('●  Connected' if ok else 'Verifying' if i.get('link') else 'Waiting for Chrome' if listen else 'Offline')
   self.connectBtn.setIcon(icon('dusk-ball' if listen else 'poke-ball',24))
   self.connectBtn.setText('Disconnect' if listen else 'Connect');self.connectBtn.setEnabled(not busy and not self.closing)
-  self.hint.setText('Start reads Adventure and runs enabled background tasks. Change the interval at any time.' if ok else 'On the game tab, click PokeLocal Bridge in the Chrome extensions menu.' if listen else 'Enter your trainer name and #number. Click Connect, then select PokeLocal Bridge on the game tab.')
-  if i.get('oldBridge'):self.hint.setText('Reload PokeLocal Bridge 2.4.1 at chrome://extensions, then click the extension on the game tab.')
+  self.hint.setText('Start reads Adventure and runs enabled background tasks. Change the interval at any time.' if ok else 'On the game tab, click PokeLocal Bridge in the Chrome extensions menu.' if listen else 'Click Connect and turn on PokeLocal Bridge on the game tab.')
+  if i.get('oldBridge'):self.hint.setText(f'Reload PokeLocal Bridge {VERSION} at chrome://extensions, then click the extension on the game tab.')
   if not ok:self.chapter.setText('Waiting for live game data')
   self.mode.setText(i.get('task','').capitalize() or ('Running' if a.get('running') else 'Finishing' if a.get('busy') else 'Paused' if a.get('last','').startswith('Paused') else 'Idle'))
   self.refreshDaily.setEnabled(ok and not busy and not DEMO)
@@ -575,6 +604,17 @@ class Window(QMainWindow):
   self.afterRaid.setEnabled(i.get('task')!='hunt')
   self.comp.setEnabled(i.get('task')!='hunt');self.targets.setSelectionMode(QListWidget.NoSelection if i.get('task')=='hunt' else QListWidget.SingleSelection)
   self.raid.setEnabled(ready and self.targets.currentRow()>=0 and guide['route'][self.targets.currentRow()]['id'] not in self.caught)
+  idx=self.targets.currentRow()
+  issues=self.raidIssues.get(str(guide['route'][idx]['id']),[]) if idx>=0 and self.comp.currentIndex()==1 else []
+  self.raidWarning.setVisible(bool(issues))
+  self.raidWarning.setText('Suggested team unavailable · '+' · '.join(issues)+' · Train or choose My team. Refresh PC after changes.' if issues else '')
+  self.coreTrain.setEnabled(ready and any(0<m['level']<100 and not m['busy'] for m in self.raidCore))
+  if tr.get('focused') and trainBusy:
+   self.huntNote.setText(tr.get('last','Training raid team'))
+   for m in self.raidCore:
+    for member in tr.get('team',[]):
+     if member.get('name')==m['name'] and not m['busy'] and m['level']<member.get('level',0)<100:m['level']=member['level']
+   self.renderCore()
   self.rescan.setEnabled(ok and not busy and not DEMO)
   self.follow.setEnabled(ready)
   if d.get('last'):self.dailyNote.setText(d['last'])

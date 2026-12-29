@@ -1,7 +1,7 @@
 import {chromium} from 'playwright'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
-import {hunts,route,league,collected,planTeam} from './hunt.mjs'
+import {upgradePreset,hunts,route,league,collected,planTeam} from './hunt.mjs'
 import {services} from './dailies.mjs'
 assert.equal(route.length,67)
 assert.equal(new Set(route.map(r=>r.id)).size,67)
@@ -9,6 +9,56 @@ assert.deepEqual(collected([{id:481,name:'艾姆利多'}]),[481])
 const pool=['皮卡丘','暴鲤龙','雷公','妙蛙种子','小火龙','杰尼龟','伊布'].map((name,i)=>({uid:String(i),level:60,name}))
 assert.equal(planTeam({party:[],pc:pool},league.关都,true)[0].name,'皮卡丘')
 assert.throws(()=>planTeam({party:[],pc:pool},route[0].team,false),/missing/)
+const normal={uid:'normal',level:100,name:'班基拉斯'}
+const full=[...pool.slice(0,5),normal]
+for(const name of ['超级班基拉斯','班基拉斯（超级）','Mega 班吉拉斯']){
+ const mega={uid:'mega',level:90,name}
+ const roster={party:full,pc:[mega]}
+ const planned=planTeam(roster,['班基拉斯'],false)
+ assert.equal(planned.length,6)
+ assert.equal(planned[0],mega)
+ assert(planned.includes(normal))
+ assert.deepEqual(upgradePreset(roster),[...full.slice(0,5),mega])
+ assert.deepEqual(upgradePreset({party:full,pc:[{...mega,busy:true}]}),full)
+ assert.equal(planTeam({party:full,pc:[]},[name],false)[0],normal)
+ assert.equal(planTeam({party:full.slice(0,5),pc:[mega]},['班基拉斯'],false)[0],mega)
+}
+const six=route[7].team
+const team=six.map((name,i)=>({name,uid:'n'+i,level:100}))
+const tyr={name:'超级班基拉斯',uid:'mt',level:90}
+const met={name:'超级巨金怪',uid:'mm',level:100}
+const both={party:team,pc:[met,tyr]}
+for(const [enemy,expected] of [[641,tyr],[716,met]]){
+ const plan=planTeam(both,six,false,enemy)
+ assert.equal(plan.length,6)
+ assert.deepEqual(plan.filter(x=>x.name.startsWith('超级')),[expected])
+ assert.deepEqual(plan.map(x=>x.name.replace(/^超级/,'')),six)
+ assert(upgradePreset(both,enemy).includes(expected))
+}
+const four=planTeam(both,six.slice(0,4),false,641)
+assert.equal(four.length,6)
+assert(four.includes(tyr)&&four.includes(team[2])&&!four.includes(met))
+assert.equal(upgradePreset({party:four,pc:[met]},716),four)
+assert.throws(()=>planTeam({party:team.filter((_,i)=>i!==2&&i!==5),pc:[tyr,met]},six,false,641),/missing/)
+const bug={name:'骑士蜗牛',id:589,level:12,uid:'bug'}
+const spare={party:team,pc:[tyr,...pool,bug]}
+const fill=owned=>planTeam(spare,six.slice(0,4),false,641,owned)
+assert.deepEqual(fill([]).slice(-2),[team[2],bug])
+assert(!fill([484]).includes(bug))
+assert(!planTeam(spare,six,false,641,[]).includes(bug))
+bug.busy=true
+assert(!fill([]).includes(bug))
+console.log('Escavalier spare slot before Palkia PASS')
+for(const boss of route){
+ const names=boss.team.map(n=>n.replace('（超级）',''))
+ const members=[...names,...pool.map(m=>m.name)].map((name,i)=>({name,uid:'a'+i,level:100}))
+ const forms=names.map((n,i)=>({name:'超级'+n,uid:'b'+i,level:100}))
+ const plan=planTeam({party:members.slice(0,6),pc:[...members.slice(6),...forms]},boss.team,false,boss.id)
+ assert.equal(plan.length,6)
+ assert.equal(plan.filter(m=>m.name.startsWith('超级')).length,1)
+ assert.deepEqual(plan.slice(0,names.length).map(m=>m.name.replace(/^超级/,'')),names)
+}
+console.log('Mega substitution and full preset PASS')
 const b=await chromium.launch()
 try{
  const p=await b.newPage()
@@ -62,7 +112,12 @@ try{
  await p.evaluate(()=>document.querySelector('.mp-row').classList.add('current'))
  assert.equal((await cmd({action:'launch',key:'58'})).action,'重玩本章')
  await p.evaluate(()=>{document.querySelector('.mp-row').dataset.ch='Z145';const go=document.querySelector('.mp-go');go.dataset.zone='145';go.innerText='挑战'})
+ await p.evaluate(()=>document.querySelector('main').insertAdjacentHTML('beforeend',
+  '<div class="lz-mons"><div hidden class="lz-mon" data-uid="old">Lv.50</div><div class="lz-mon" data-zone="482" data-uid="other">Lv.80</div><div class="lz-mon">+</div></div>'))
  assert((await cmd({action:'launch',key:'Z145',kind:'zone',id:145})).clicked)
+ await p.evaluate(()=>document.querySelector('.lz-mons').insertAdjacentHTML('beforeend','<div class="lz-mon" data-zone="145" data-uid="saved">Lv.80</div>'))
+ assert.match((await cmd({action:'launch',key:'Z145',kind:'zone',id:145})).error,/Saved zone lineup/)
+ console.log('Zone lineup visibility PASS')
  await p.evaluate(()=>{
   const m=document.querySelector('main');m.id='screen-team'
   m.innerHTML='<div id="team-slots">'+Array.from({length:6},(_,i)=>'<div class="slot filled" data-uid="'+i+'"><span class="name">鲤鱼王</span> Lv.50</div>').join('')+'</div><div class="mon-card"><div class="dc-head">鲤鱼王</div><button>进化</button></div>'

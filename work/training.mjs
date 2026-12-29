@@ -1,3 +1,4 @@
+import {raidReadiness,coreName,routeIssues} from './hunt.mjs'
 import {setTimeout as wait} from 'node:timers/promises'
 const ids=party=>party.map(m=>m.uid)
 const matches=(party,order)=>party?.length===6&&party.every((m,i)=>m.uid===order[i])
@@ -11,14 +12,26 @@ export function pick({party,pc,sortLabel},keep=[],priority='能力'){
  if(!target)throw Error('No eligible trainee found. Check PC filters.')
  return {slot,order:ids(party),uid:target.uid,name:target.name,level:target.level,out:party[slot].name}
 }
+export function corePlan({party,pc},keep=[]){
+ const rows=raidReadiness([...party,...pc])
+ const needed=rows.filter(r=>r.level>0&&r.level<100&&!r.busy).map(r=>r.name)
+ const active=party.filter(m=>needed.includes(coreName(m))&&!m.busy&&m.level>0&&m.level<100)
+ const target=pc.filter(m=>m.uid&&!m.busy&&m.level>0&&m.level<100&&needed.includes(coreName(m))&&!party.some(p=>coreName(p)===coreName(m)))
+  .sort((a,b)=>b.level-a.level)[0]
+ const slot=party.map((m,i)=>i).filter(i=>!keep.includes(i)&&!active.includes(party[i]))
+  .sort((a,b)=>party[b].level-party[a].level)[0]
+ const swap=target&&slot!==undefined?{slot,order:ids(party),uid:target.uid,name:target.name,level:target.level,out:party[slot].name}:null
+ return {rows,active,swap}
+}
 export function bestBuddy(party,active){
  const candidates=party.filter(m=>m.level>0&&m.level<100)
  const top=Math.max(...candidates.map(m=>m.level))
  return candidates.find(m=>m.level===top&&(m.buddy||m.uid===active))||candidates.find(m=>m.level===top)
 }
-export function trainingAgent({upkeep,read,request,log,sleep=wait,interval=5000}){
+export function trainingAgent({onCore=()=>{},upkeep,read,request,log,sleep=wait,interval=5000}){
+ let focused=false,activeIds=[]
  let manageBuddy=false,buddyId=null,priority='能力',first=true,running=false,busy=false,last='',checks=0,verifiedTransitions=0,timer,keep=[],pending=null,routeChecked=false,previous='',team=[],lastRoute=0
- const status=()=>({running,busy,last,checks,verifiedTransitions,team,buddyId,pending:!!pending})
+ const status=()=>({focused,running,busy,last,checks,verifiedTransitions,team,buddyId,pending:!!pending})
  function note(s){if(last!==s){last=s;log(s)}}
  function stop(reason='Training stopped'){running=false;clearTimeout(timer);note(reason)}
  function guard(){if(!running)throw Error('Stopped')}
@@ -46,15 +59,16 @@ export function trainingAgent({upkeep,read,request,log,sleep=wait,interval=5000}
   let roster=await send('roster')
   team=roster.party
   for(let index=0;index<6;index++){
-   const swap=pick(roster,keep,priority)
+   const swap=focused?corePlan(roster,keep).swap:pick(roster,keep,priority)
    if(!swap)break
-   note('Slot '+(swap.slot+1)+' · '+swap.out+' Lv.100 → '+swap.name+' Lv.'+swap.level)
+   const op=focused?'compose':'swap'
+   note('Slot '+(swap.slot+1)+' · '+swap.out+' Lv.'+team[swap.slot].level+' → '+swap.name+' Lv.'+swap.level)
    guard()
-   const attempt=await request('training',{op:'swap',priority,...swap})
+   const attempt=await request('training',{op,priority,...swap})
    if(attempt.query){
     try{
      await sleep(450)
-     await send('swap',{...swap,query:attempt.query})
+     await send(op,{...swap,query:attempt.query})
     }finally{
      await request('training',{op:'clearSearch',query:attempt.query})
      await sleep(450)
@@ -70,9 +84,21 @@ export function trainingAgent({upkeep,read,request,log,sleep=wait,interval=5000}
    team=roster.party;pending=order;verifiedTransitions++
    note('Verified slot '+(swap.slot+1)+' · '+swap.name+' in Team/PC')
   }
-  if(team.every((m,i)=>keep.includes(i)||m.level===100))throw Error('No training slots available')
+  if(focused){
+   const {rows,active}=corePlan(roster,keep)
+   activeIds=ids(active)
+   const all=[...roster.party,...roster.pc]
+   onCore(rows,routeIssues(all))
+   if(!active.length){
+    const remaining=rows.filter(r=>r.level!==100)
+    const home=await panel('team','adventure')
+    stop(remaining.length?'Raid prep paused · missing, busy or pinned · '+remaining.map(r=>r.name).join(' / '):'Raid team ready · 4/4 Lv.100')
+    return home
+   }
+  }
+  if(!focused&&team.every((m,i)=>keep.includes(i)||m.level===100))throw Error('No training slots available')
   if(manageBuddy){
-   const m=bestBuddy(team)
+   const m=bestBuddy(focused?team.filter(m=>activeIds.includes(m.uid)):team)
    if(m&&!m.buddy){
     const args={uid:m.uid,order:ids(team)}
     await send('buddyOpen',args)
@@ -131,8 +157,8 @@ export function trainingAgent({upkeep,read,request,log,sleep=wait,interval=5000}
    }
    previous=''
    if(s.chapterInfo?.dialog||prompts.length)throw Error('Review dialog')
-   if(s.screen==='team'){s=await rotate();first=false}
-   if(s.screen==='adventure'&&!isLeague(s))throw Error('Finish the current run, then open Progress to train in Kanto')
+   if(s.screen==='team'){s=await rotate();first=false;if(!running)return}
+   if(!focused&&s.screen==='adventure'&&!isLeague(s))throw Error('Finish the current run, then open Progress to train in Kanto')
    if(!routeChecked||s.screen==='map')s=await route(s)
    if(s.screen!=='adventure'||!isLeague(s))throw Error('Kanto battle unavailable')
    if(first){
@@ -144,17 +170,20 @@ export function trainingAgent({upkeep,read,request,log,sleep=wait,interval=5000}
     if(!matches(s.rail,pending)){note('Team/PC verified · waiting for the next Pokémon Center');return}
     pending=null;note('Live party verified')
    }
-   const changeBuddy=manageBuddy&&bestBuddy(s.rail,buddyId)?.uid!==buddyId
-   if(changeBuddy||s.rail.some((m,i)=>m.level===100&&!keep.includes(i))){
+   const trainees=focused?s.rail.filter(m=>activeIds.includes(m.uid)):s.rail
+   if(focused&&trainees.length!==activeIds.length){note('Waiting for raid trainees at the next Pokémon Center');return}
+   const changeBuddy=manageBuddy&&bestBuddy(trainees,buddyId)?.uid!==buddyId
+   if(changeBuddy||trainees.some((m,i)=>m.level===100&&(focused||!keep.includes(i)))){
     await panel('adventure','team');await rotate();return
    }
    note('Training · '+s.rail.map(m=>m.name+' '+m.level).join(' / '))
   }catch(e){if(running)stop('Paused: '+e.message)}
   finally{busy=false;if(running)timer=setTimeout(tick,interval)}
  }
- function start(protectedSlots=[],order='能力',buddy=false){
+ function start(protectedSlots=[],order='能力',buddy=false,core=false){
   if(!priorities.includes(order))throw Error('Invalid PC priority')
   if(running||busy||protectedSlots.length>=6)throw Error('Select at least one training slot')
+  focused=core;activeIds=[]
   manageBuddy=buddy===true;buddyId=null;priority=order;first=true;keep=protectedSlots;routeChecked=false;checks=verifiedTransitions=0;pending=null;previous='';team=[];running=true
   note('Training · PC '+priority+' ↓');void tick()
  }

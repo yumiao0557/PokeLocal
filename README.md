@@ -4,16 +4,24 @@ An unofficial Windows dashboard for [PokeCatch](https://pokecatch-online.app/). 
 
 **[Download the Windows ZIP](https://github.com/yumiao0557/PokeLocal/releases/latest/download/PokeLocal-Windows.zip)**
 
+## Updating to 2.5.0
+
+Stop the previous dashboard and close it. Extract the new ZIP and run Setup.cmd. In Chrome, remove the previous unpacked PokeLocal Bridge if the folder changed, then load the new extension folder. Refresh the game tab. The dashboard and Chrome extension must both show **2.5.0**. Start the dashboard before turning on the bridge.
+
+The dashboard reads the trainer ID from the game header. If you switch accounts, disconnect and reconnect. Story mode handles routine catch and gym result prompts. You can also dismiss them manually.
+
+Legendary Catch checks your PC for the opening normal-form team. The training helper uses Kanto League and may replace unpinned team members below Lv.100. Review Keep slots first. Suggested raids require available Lv.100 recommendations and permit one Mega. A separate raid preset can be upgraded with a matching Mega.
+
 ## First run
 
 1. Install [Python 3.12 or 3.13 for Windows x64](https://www.python.org/downloads/windows/) with the Python launcher, [Node.js 22 or newer with npm](https://nodejs.org/) and Chrome.
 2. Extract the ZIP to a writable folder. Keep it there so Chrome can find the extension. Run **Setup.cmd** with internet access to install Python packages in a local virtual environment and Node dependencies in work.
 3. Open **chrome://extensions** in Chrome. Enable **Developer mode**, choose **Load unpacked**, and select the **extension** folder containing manifest.json. Pin PokeLocal Bridge.
 4. Sign in to your own game account in Chrome, choose Simplified Chinese and open the main battle page. Keep one game tab open.
-5. Run **PokeLocal.cmd**. Enter the trainer name and number shown in the game, such as **Example#1234**. Click **Connect**, then click the **PokeLocal Bridge** icon on the game tab. Check that your trainer is verified.
+5. Run **PokeLocal.cmd**. The dashboard starts listening automatically. Click the **PokeLocal Bridge** icon on the signed-in game tab. Your trainer ID fills in automatically. Check that your trainer is verified.
 6. Review the toggles before pressing **Start**. The default refresh interval is 10 seconds. Use **Stop** to stop automation. An action already sent to the game can still finish.
 
-**中文快速连接**　解压后运行 Setup.cmd。在 Chrome 扩展程序中开启开发者模式，加载 extension 文件夹。登录游戏，切换为简体中文，打开主战斗页面。运行 PokeLocal.cmd，填写自己的训练家名称和编号，点击 Connect，再点击游戏页上的扩展图标。确认账号和各项开关后点击 Start。
+**中文快速连接**　解压后运行 Setup.cmd。在 Chrome 扩展程序中开启开发者模式，加载 extension 文件夹。登录游戏，切换为简体中文，打开主战斗页面。运行 PokeLocal.cmd，点击游戏页上的扩展图标，自动读取训练家名称和编号。确认账号和各项开关后点击 Start。
 
 ## Before automating
 
