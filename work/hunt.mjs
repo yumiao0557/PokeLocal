@@ -155,7 +155,7 @@ export function hunts({request,daily,send,log,sleep=delay}){
   const message='Restored preset '+ctx.back+' · '+region+' '+(league?'League':'Ch. '+num)
   log(message);send({hunt:message})
  }
- async function run(id,suggested,alive,ctx){
+ async function run(id,suggested,alive,ctx,forward){
   const target=route.find(r=>r.id===id)
   if(!target)throw Error('Select a Legendary')
   const {read,go}=daily.session(alive)
@@ -169,10 +169,19 @@ export function hunts({request,daily,send,log,sleep=delay}){
    send({news:'✓ '+target.name+' · confirmed in PC',captured:id})
    return owned
   }
-  if((await scan(alive)).includes(id))throw Error(target.name+' already in PC')
+  const initial=ctx&&!ctx.armed?locationOf(await request('inspect')):null
+  const inventory=await scan(alive)
+  if(inventory.includes(id)){
+   if(forward)return inventory
+   throw Error(target.name+' already in PC')
+  }
   if(ctx?.armed)await preset(ctx.raid,alive)
   else if(ctx){
-   ctx.origin=locationOf(await request('inspect'))
+   ctx.origin=initial
+   for(let i=0;!ctx.origin&&i<5&&alive();i++){
+    if(i)await sleep(500)
+    ctx.origin=locationOf(await request('inspect'))
+   }
    if(!ctx.origin)throw Error('Open your original Adventure battle before starting a preset raid')
    await preset(ctx.raidPreset,alive,ctx)
    log('Raid preset '+ctx.raid+' · return to '+ctx.back+' in '+ctx.origin.region)
@@ -185,7 +194,7 @@ export function hunts({request,daily,send,log,sleep=delay}){
    if(!alive())throw Error('Stopped')
    return request('story',{op:'hunt',...target,...args})
   }
-  let attempts=0,last='',waiting=0
+  let attempts=0,last=''
   const status=text=>{if(text!==last){send({hunt:text});log(text);last=text}}
   while(alive()){
    await go(await read(),'map')
@@ -206,17 +215,16 @@ export function hunts({request,daily,send,log,sleep=delay}){
    let action
    try{action=await cmd({action:'launch',key})}
    catch(e){
-    if(!/^Waiting for (重新开始|重玩本章)/.test(e.message)||++waiting>8)throw e
+    if(!/^Waiting for (重新开始|重玩本章)/.test(e.message))throw e
     status(target.name+' · '+e.message)
-    await sleep(700);continue
+    await sleep(5000);continue
    }
-   waiting=0
    if(!action.clicked){await sleep(2000);continue}
    status(target.name+' · '+target.region+' · '+(action.action||spot.action)+' · attempt '+(++attempts))
    const roaming=target.kind==='roam'
    const started=Date.now()
    let nextCheck=started+30000,seenNotice=false,seenTarget=false,defeatedAt=null
-   let previousChapter='',reason=''
+   let previousChapter='',reason='',missingSince=null,breakoutAt=null,lastStep=0,progressAt=started
    while(alive()){
     await sleep(roaming?650:1500)
     const battle=await read(true)
@@ -227,10 +235,20 @@ export function hunts({request,daily,send,log,sleep=delay}){
     const outside=chapter&&(chapter[1]!==target.region||spot.chapter&&Number(chapter[2])!==spot.chapter)
     const returned=roaming&&current&&((previousChapter&&current!==previousChapter)||outside&&Date.now()-started>4000)
     if(current&&!outside)previousChapter=current
+    // A chapter can loop straight back to step one without an encounter or result dialog.
+    if(roaming&&!outside){
+     const progress=page.chapter?.match(/第\s*(\d+)\s*步\s*[/／]\s*共\s*(\d+)\s*步/)
+     if(progress){
+      const step=Number(progress[1])
+      if(step===1&&lastStep>1&&lastStep>=Number(progress[2])-1&&battle.enemyId!==id)reason='chapter restarted'
+      if(step!==lastStep){lastStep=step;progressAt=Date.now()}
+     }
+     if(!seenTarget&&battle.enemyId!==id&&Date.now()-progressAt>=120000)reason='no chapter progress · rechecking location'
+    }
     const messages=[...battle.battleLines||[],battle.battle,battle.resultText].filter(Boolean)
-    const flee=/逃走|逃跑|逃脱|逃掉|逃离|溜走|跑掉|跑了|捕获失败|捕捉失败|没能捕|未能捕|挣脱|fled|ran away/i
+    const flee=/逃走|逃跑|逃脱|逃掉|逃了|逃出|溜掉|离开了|捕获未成功|捕捉未成功|没抓住|没能抓住|逃离|溜走|跑掉|跑了|捕获失败|捕捉失败|没能捕|未能捕|挣脱|fled|ran away/i
     const caught=/捕获成功|捕捉成功|成功捕获|成功捕捉|抓到了|捉到了/
-    if(battle.enemyId===id)seenTarget=true
+    if(battle.enemyId===id){seenTarget=true;missingSince=null}
     for(const line of messages){
      const named=line.includes(target.name)
      if(named&&/出现|遭遇|遇到|野生|倒下|击败|击倒/.test(line))seenTarget=true
@@ -238,9 +256,20 @@ export function hunts({request,daily,send,log,sleep=delay}){
       const [before,after]=line.split(target.name)
       if(/击败了?$|击倒了?$|打败了?$|战胜了?$/.test(before.trim())||/^\s*(?:已经|已)?倒下/.test(after))defeatedAt??=Date.now()
      }
-     if((named||seenTarget||!roaming)&&flee.test(line)&&!/挣脱/.test(line))reason='escaped'
+     if(roaming&&(named||seenTarget)&&/挣脱|挣开|跳出了?精灵球|冲出了?精灵球/.test(line)){
+      seenTarget=true
+      breakoutAt??=Date.now()
+     }
+     const otherFlee=!named&&/^野生.+(?:逃走|逃跑|逃脱|逃掉|逃了|逃出|溜掉|离开了|捕获未成功|捕捉未成功|没抓住|没能抓住|逃离)/.test(line.trim())
+     if(!otherFlee&&(named||seenTarget||!roaming)&&flee.test(line)&&!/挣脱/.test(line))reason='escaped'
      if((named||seenTarget||!roaming)&&caught.test(line))reason='checking capture'
-     if(/挑战结束|挑战失败|全军覆没|本章结束|挑战成功|战斗结束/.test(line))reason||='battle ended'
+     if(/挑战结束|挑战失败|全军覆没|本章结束|挑战成功|战斗结束|通关了?(?:本章|第\s*\d+\s*章)|(?:关卡|章节|本章|冒险)(?:已)?(?:结束|完成|通关)/.test(line))reason||='battle ended'
+    }
+    // Allow catch animations and further throws before checking a vanished encounter.
+    if(breakoutAt!==null&&Date.now()-breakoutAt>=8000)reason||='ball breakout'
+    if(roaming&&seenTarget&&!battle.enemyId){
+     missingSince??=Date.now()
+     if(Date.now()-missingSince>=8000)reason||=breakoutAt===null?'encounter disappeared':'ball breakout'
     }
     if(seenTarget&&battle.enemyId&&battle.enemyId!==id)reason||='next opponent'
     if(defeatedAt!==null&&Date.now()-defeatedAt>=4000&&(battle.enemyId!==id||Date.now()-defeatedAt>=8000))reason||='target defeated'
@@ -249,6 +278,15 @@ export function hunts({request,daily,send,log,sleep=delay}){
     const notice=!seenNotice&&news.some(x=>/捕获|捕捉|抓到/.test(x)&&!flee.test(x))
     if(reason||notice||(!roaming&&Date.now()>=nextCheck)){
      if(notice)seenNotice=true
+     if(roaming&&reason){
+      status(target.name+' · '+reason+' · opening 进度')
+      await go(battle,'map')
+      // A definite escape needs no PC detour. Re-read the live marker before launch.
+      if(reason==='escaped'&&!notice){
+       if(await daily.betweenRaids(alive)&&ctx?.armed)await preset(ctx.raid,alive)
+       break
+      }
+     }
      if(reason)status(target.name+' · '+reason+' · checking PC')
      const owned=await check(Boolean(reason))
      if(owned)return owned
@@ -268,7 +306,7 @@ export function hunts({request,daily,send,log,sleep=delay}){
    while(alive()){
     const target=route[step]
     send({huntStep:target.step,hunt:'Checking '+target.name+' · step '+target.step})
-    const owned=await run(target.id,suggested,alive,ctx)
+    const owned=await run(target.id,suggested,alive,ctx,options?.continueRaid)
     if(!owned||!alive())return
     const next=options?.continueRaid?route.findIndex((t,i)=>i>step&&!owned.includes(t.id)):-1
     if(next<0){

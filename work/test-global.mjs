@@ -104,5 +104,21 @@ try{
  })
  await svc.home(()=>true)
  assert.equal(await p.locator('.modal').count(),0)
+ for(const pointer of ['auto','none']){
+  await p.evaluate(pointer=>{
+   const box=document.createElement('div')
+   box.style='position:fixed;inset:0'
+   box.innerHTML='<div>大吾在家里给你留了一个精灵球：是铁哑铃！</div><div>铁哑铃 Lv.40</div><span>点击继续</span>'
+   box.lastChild.style.pointerEvents=pointer
+   box.onclick=()=>box.remove()
+   document.body.append(box)
+  },pointer)
+  const resumed=await svc.session(()=>true).read(true)
+  assert.equal(resumed.layer,'root')
+  assert.match(resumed.resultText,/铁哑铃/)
+  assert.equal(await p.getByText('点击继续').count(),0)
+ }
+ await p.evaluate(()=>document.querySelector('main').innerHTML='<div style="position:fixed;inset:0">是否消耗精灵球？<span>点击继续</span></div>')
+ assert.equal((await request('service',{})).actions.dismiss,undefined)
  console.log('Global PASS')
 }finally{await browser.close()}

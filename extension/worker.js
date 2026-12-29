@@ -196,14 +196,15 @@ function inspectPage(label,panel,story,expected,training){
    const seconds=marker?Math.ceil((Number(marker.dataset.roamUntil)-Date.now())/1000):null
    const roaming=story.kind==='roam'
    const restart=roaming?[...map.querySelectorAll('button.mp-restart[data-restart]')].filter(b=>shown(b)&&b.dataset.restart===key&&clean(b)==='重新开始'):[]
-   const here=roaming&&(row.classList.contains('current')||restart.length>0)
+   const replay=go.filter(b=>b.dataset.go===key&&clean(b)==='重玩本章')
+   const here=roaming&&(restart.length>0||row.classList.contains('current')&&!replay.length)
    const result={key,seconds,chapter:Number(row.querySelector('.n')?.innerText)||null,selected:row.classList.contains('sel'),action:here?'重新开始':chapterInfo.go}
    if(!story.action)return result
    if(story.key!==key||seconds!==null&&seconds<=0)return {moved:true}
    if(story.action==='select')matches=[row]
    else if(roaming&&story.action==='launch'){
     if(!result.selected)return {moved:true}
-    const candidates=here?restart:go.filter(b=>b.dataset.go===key&&clean(b)==='重玩本章')
+    const candidates=here?restart:replay
     matches=candidates.filter(b=>!b.querySelector('[class*=cost]')&&!/支付|购买|消耗|花费/.test(b.title))
     if(matches.length!==1)return {error:'Waiting for '+(here?'重新开始':'重玩本章')+' · '+key}
    }
@@ -236,6 +237,7 @@ function inspectPage(label,panel,story,expected,training){
      const node=m.target.nodeType===1?m.target:m.target.parentElement
      const log=node?.closest('#battle-log')
      if(log){
+      if(m.type==="characterData")record(m.oldValue)
       for(const added of m.addedNodes)record(added.textContent)
       record(log.textContent)
      }else for(const added of m.addedNodes){
@@ -246,7 +248,7 @@ function inspectPage(label,panel,story,expected,training){
    const stop=()=>{watcher.disconnect();clearTimeout(timeout);delete window.pokeLocalBattle}
    const timeout=setTimeout(stop,1800000)
    window.pokeLocalBattle={lines,stop}
-   watcher.observe(document.querySelector('#screen-adventure')||document.body,{subtree:true,childList:true,characterData:true})
+   watcher.observe(document.body,{subtree:true,childList:true,characterData:true,characterDataOldValue:true})
   }
   b.click()
   return {clicked:story.op,action:clean(b)}
@@ -330,7 +332,22 @@ function servicePage(expected,cmd){
  const detail=shown('.rh-pn-x',root)[0]?.closest('.map-region')
  const conflict=screen==='underground'&&shown('.modal').find(b=>/仍然派出/.test(b.innerText))
  const result=shown('button,[role=button]').find(b=>/^太棒了[!！]?$/.test(name(b))||name(b)==='重新加载'&&/有新版本/.test(document.body.innerText))
- const prompt=result&&(result.closest('.modal,dialog,[role=dialog],.mon-card,.map-region')||result.parentElement.parentElement)
+ // Gift and story reveals can use plain text inside a clickable overlay.
+ function reveal(){
+  if(result||screen!=='adventure'||!document.body.innerText.includes('点击继续'))return
+  const hints=q('body *').filter(b=>!b.childElementCount&&/^点击继续[！!。…]*$/.test(clean(b.textContent))&&visible(b))
+  if(hints.length!==1)return
+  const hint=hints[0]
+  for(let box=hint.parentElement;box&&box!==document.body&&box!==root;box=box.parentElement){
+   if(!box.matches('.modal,dialog,[role=dialog],[aria-modal=true]')&&!['fixed','absolute'].includes(getComputedStyle(box).position))continue
+   if(!/精灵球|送给|赠送|获得|收下|进化|孵化|Lv\.?\s*\d+/i.test(box.innerText))continue
+   if(/购买|支付|花费|消耗|放弃|是否|确认|选择|使用道具|钻石|金币|付费/.test(box.innerText)||
+      shown('button,[role=button],input,select,a[href],[class*=cost]',box).some(b=>!b.contains(hint)))return
+   return {box,hint}
+  }
+ }
+ const gift=reveal()
+ const prompt=gift?.box||result&&(result.closest('.modal,dialog,[role=dialog],.mon-card,.map-region')||result.parentElement.parentElement)
  const modal=prompt||conflict||shown('dialog,[role=dialog],[aria-modal=true],.mon-card').at(-1)
  const area=prompt||conflict||picker||(modal?.contains(detail)?detail:modal)||detail||root
  const body=area.innerText.slice(0,3500)
@@ -435,7 +452,8 @@ function servicePage(expected,cmd){
   by('resume',/^(继续挑战|继续战斗|观看战斗|观看挑战|继续攀登|下一层|继续前进)$/)
   by('reward',/^(领取奖励|领取全部奖励|收下奖励)$/)
  }
- if(result&&!/确认购买|仍然派出|是否消耗|确认支付|仍要继续/.test(body))add(name(result)==='重新加载'?'reload':'dismiss',result)
+ if(gift)add("dismiss",gift.hint)
+ else if(result&&!/确认购买|仍然派出|是否消耗|确认支付|仍要继续/.test(body))add(name(result)==='重新加载'?'reload':'dismiss',result)
  else if(/挑战结束|战斗结束|孵化成功|攻击结束|获得奖励/.test(body))by('dismiss',/^(好的|收下|点击继续|继续|知道了)[！!]?$/)
  const shiny=screen==='team'?q('#pc-grid .pc-cell').filter(b=>b.querySelector('.shiny-mk,[aria-label="异色"],img[alt="异色"],img[src*="/shiny/"]')).map(b=>b.title.split(/\s*Lv\./i)[0].trim()).filter(Boolean):[]
  const layer=prompt||conflict?'dialog':picker?'picker':area===detail?'detail':modal?'dialog':'root'
@@ -460,7 +478,11 @@ function servicePage(expected,cmd){
   if(cmd.key!==key||!b||cmd.label!==actionName(cmd.click,b))return {error:'Control changed · '+cmd.click}
   b.scrollIntoView({block:'nearest'})
   const r=b.getBoundingClientRect()
-  if(!b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)))return {error:'Covered control · '+cmd.click}
+  const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
+  if(gift&&b===gift.hint&&hit?.contains(b)&&gift.box.contains(hit)){
+   hit.click();return {clicked:cmd.click}
+  }
+  if(!b.contains(hit))return {error:'Covered control · '+cmd.click}
   if(cmd.click==='reload')setTimeout(()=>b.click(),80);else b.click();return {clicked:cmd.click}
  }
  // Only read the game's own portrait elements, never the page or tab pixels.

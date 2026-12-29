@@ -8,6 +8,12 @@ app.processEvents()
 try:
     assert w.trainer.text()==''
     assert w.targets.count()==67
+    w.targets.setCurrentRow(3)
+    w.markCaught([481,380])
+    assert w.targets.currentRow()==4
+    w.targets.setCurrentRow(1)
+    w.markCaught([481,380])
+    assert w.targets.currentRow()==1
     assert w.proc.state()==QProcess.Running or w.proc.waitForStarted(3000)
     if not w.info: w.proc.waitForReadyRead(3000)
     app.processEvents()

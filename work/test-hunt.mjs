@@ -26,6 +26,12 @@ try{
  await p.evaluate(()=>{document.querySelector('#battle-log').textContent='艾姆利多逃走了！'})
  await p.evaluate(()=>{document.querySelector('#battle-log').textContent='下一场'})
  assert((await p.evaluate(()=>window.pokeLocalBattle.lines)).includes('艾姆利多逃走了！'))
+ await p.evaluate(()=>{
+  const node=document.querySelector('#battle-log').firstChild
+  node.data='拉帝亚斯逃了！'
+  node.data='下一场'
+ })
+ assert((await p.evaluate(()=>window.pokeLocalBattle.lines)).includes('拉帝亚斯逃了！'))
  await setTime(180)
  assert((await cmd({})).seconds>30)
  assert((await cmd({action:'launch',key:'55'})).clicked)
@@ -53,6 +59,8 @@ try{
  assert((await cmd({action:'select',key:'58'})).clicked)
  assert.equal((await cmd({action:'launch',key:'58'})).action,'重玩本章')
  assert.equal(await p.evaluate(()=>window.pressed),'replay')
+ await p.evaluate(()=>document.querySelector('.mp-row').classList.add('current'))
+ assert.equal((await cmd({action:'launch',key:'58'})).action,'重玩本章')
  await p.evaluate(()=>{document.querySelector('.mp-row').dataset.ch='Z145';const go=document.querySelector('.mp-go');go.dataset.zone='145';go.innerText='挑战'})
  assert((await cmd({action:'launch',key:'Z145',kind:'zone',id:145})).clicked)
  await p.evaluate(()=>{
@@ -101,43 +109,52 @@ assert(events.some(e=>e.captured===481))
 assert.equal(screen,'adventure')
 console.log('Wait, relocate, retry, verify PC and notify PASS')
 
-for(const cause of ['flee','returned','defeat','immediate']){
- screen='adventure';tries=0;elapsed=0;limit=65
+for(const cause of ['flee','returned','defeat','immediate','loop','clear','stall','breakout','stale','vanished']){
+ screen='adventure';tries=0;elapsed=0;limit=250
  Date.now=()=>now()+elapsed
+ const clicks=[]
+ const target=route[3]
+ assert.equal(target.name,'拉帝亚斯')
  const mock=async(op,args)=>{
-  if(op==='training')return tries===2?[{id:481,name:'艾姆利多'}]:[]
-  if(op==='inspect')return {chapterInfo:{region:'神奥',complete:tries===2},chapter:cause==='immediate'||cause==='returned'&&elapsed>1600?'关都 · 第11章':'神奥 · 第8章'}
+  if(op==='training')return tries===2?[{id:380,name:'拉帝亚斯'}]:[]
+  if(op==='inspect')return {chapterInfo:{region:'丰缘',complete:tries===2},chapter:cause==='loop'?'丰缘 · 第8章 第'+(elapsed<1600?6:1)+'步 / 共6步':cause==='immediate'||cause==='returned'&&elapsed>1600?'关都 · 第11章':'丰缘 · 第8章'}
   if(op==='story'){
+   assert.equal(args.id,target.id)
    if(args.action==='launch'){
-    assert.equal(args.key,tries?'58':'55')
+    assert.equal(args.key,tries&&cause!=='stale'?'58':'55')
     tries++;screen='adventure';elapsed=0;return {clicked:true}
    }
-   return {selected:true,seconds:7,chapter:8,key:tries?'58':'55'}
+   return {selected:true,seconds:7,chapter:8,key:tries&&cause!=='stale'?'58':'55'}
   }
   if(args.click){
    if(tries===1){
+    clicks.push(args.click)
     assert.notEqual(args.click,'go-adventure')
-    assert(elapsed>=1600&&elapsed<10000)
+    assert(cause==='stall'?elapsed>=120000:['breakout','stale','vanished'].includes(cause)?elapsed>=9500&&elapsed<12000:elapsed>=1600&&elapsed<10000)
    }
    screen=args.click.slice(3)
   }
-  const lines=elapsed<1600?['野生小拳石逃走了！']:cause==='flee'?['艾姆利多逃走了！']:cause==='defeat'?['艾姆利多倒下了！']:[]
-  return {screen,layer:'root',body:'',battleLines:lines,battle:'继续前进',badges:[],cards:{},actions:{'go-team':'team','go-map':'map','go-adventure':'home'}}
+  const lines=elapsed<1600?['野生小拳石逃走了！']:['breakout','stale'].includes(cause)?['拉帝亚斯挣脱了精灵球！']:cause==='clear'?['关卡已通关']:cause==='flee'?['拉帝亚斯逃走了！']:cause==='defeat'?['拉帝亚斯倒下了！']:[]
+  return {screen,layer:'root',body:'',enemyId:cause==='stale'||cause==='vanished'&&elapsed<1600?380:0,battleLines:lines,battle:'继续前进',badges:[],cards:{},actions:{'go-team':'team','go-map':'map','go-adventure':'home'}}
  }
  const svc=services({request:mock,sleep,log:()=>{}})
- await hunts({daily:svc,request:mock,sleep,send:()=>{},log:()=>{}}).run(481,false,()=>true)
+ await hunts({daily:svc,request:mock,sleep,send:()=>{},log:()=>{}}).run(380,false,()=>true)
  Date.now=now
  assert.equal(tries,2)
+ assert.equal(clicks[0],'go-map')
+ if(cause==='flee')assert.deepEqual(clicks,['go-map'])
  console.log('Retry after '+cause+' PASS')
 }
 
-for(const mode of ['exit','stop','continue','blocked']){
+for(const mode of ['exit','stop','continue','blocked','forward','resume']){
  limit=100
- const stop=mode==='stop',chain=mode==='continue',updates=[]
+ const stop=mode==='stop',forward=['forward','resume'].includes(mode),chain=mode==='continue'||forward,updates=[]
  let active=1,region='关都',chapter='关都 · 第12章\n四天王：菊子',screen='adventure',raids=0,cancel=false
+ let blocked=0
  const switches=[]
  const mock=async(op,args)=>{
   if(op==='training'){
+   if(args.op==='collection'&&forward)return route.filter((_,i)=>i>=5||i===0||i===3&&(mode==='resume'||raids>=2)||i===4&&raids>=(mode==='resume'?1:3))
    if(args.op==='collection'&&chain)return route.filter((_,i)=>i===0?raids>=2:i===2?raids>=3:true)
    if(args.op==='collection')return raids===2?[{id:481,name:'艾姆利多'}]:[]
    if(args.select){active=args.select;switches.push(active)}
@@ -152,8 +169,8 @@ for(const mode of ['exit','stop','continue','blocked']){
     return {}
    }
    if(args.action==='launch'){
-    if(mode==='blocked'&&raids===1)throw Error('Waiting for 重新开始 · 55')
-    assert.equal(active,2);assert.equal(args.id,raids<2?481:route[2].id);raids++;screen='adventure';chapter='神奥 · 第8章'
+    if(mode==='blocked'&&raids===1&&++blocked<=10)throw Error('Waiting for 重新开始 · 55')
+    assert.equal(active,2);assert.equal(args.id,forward?(raids<2&&mode!=="resume"?380:243):raids<2?481:route[2].id);raids++;screen='adventure';chapter='神奥 · 第8章'
     if(stop)cancel=true
     return {clicked:true}
    }
@@ -164,19 +181,19 @@ for(const mode of ['exit','stop','continue','blocked']){
  }
  const svc=services({request:mock,sleep,log:()=>{}})
  const hunt=hunts({daily:svc,request:mock,sleep,send:e=>updates.push(e),log:()=>{}})
- const run=hunt.run(481,false,()=>!cancel,{raidPreset:2,returnPreset:1,continueRaid:chain})
+ const run=hunt.run(forward?380:481,false,()=>!cancel,{raidPreset:2,returnPreset:1,continueRaid:chain})
  if(mode==='blocked'){
-  await assert.rejects(run,/Waiting for 重新开始/)
-  assert.deepEqual(switches,[2])
-  assert.equal(screen,'map')
-  assert(!updates.some(e=>e.huntDone))
-  console.log('Blocked restart stays on raid map PASS')
+  assert(await run)
+  assert.equal(blocked,11)
+  assert.equal(raids,2)
+  assert.deepEqual(switches,[2,1])
+  console.log('Retry after ten unavailable restarts PASS')
   continue
  }
  assert.equal(Boolean(await run),!stop)
  assert.deepEqual(switches,[2,1]);assert.equal(screen,'adventure');assert.equal(region,'关都')
- assert.equal(raids,stop?1:chain?3:2)
- assert.deepEqual(updates.filter(x=>x.huntStep).map(x=>x.huntStep),chain?[1,3]:[1])
+ assert.equal(raids,stop||mode==="resume"?1:chain?3:2)
+ assert.deepEqual(updates.filter(x=>x.huntStep).map(x=>x.huntStep),forward?[4,5]:chain?[1,3]:[1])
  assert.equal(updates.filter(x=>x.huntDone).length,stop?0:1)
  console.log('Preset restoration PASS',mode)
 }

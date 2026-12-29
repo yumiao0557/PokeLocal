@@ -262,7 +262,7 @@ class Window(QMainWindow):
   self.raid=button(h,'Start Raid',self.startRaid,'primary')
   h=row(legendary);h.addWidget(label('After capture','sub'))
   self.afterRaid=QComboBox();self.afterRaid.addItems(['Exit raid and start Level 100','Stop after this catch','Continue to next uncaught']);self.afterRaid.setCurrentIndex(1);h.addWidget(self.afterRaid)
-  self.afterRaid.setToolTip('Continue follows the next uncaught target in route order. Stop returns to your configured preset.')
+  self.afterRaid.setToolTip('Continue only moves forward from your selected target. Earlier skipped targets stay skipped. Stop returns to your configured preset.')
   self.exitTrain=button(h,'Exit now → Level 100',lambda:self.send('exitTrain'));self.exitTrain.hide()
   self.huntNote=label('Retries the selected target until caught or stopped.','sub');self.huntNote.setWordWrap(True);h.addWidget(self.huntNote,1)
   legendary.addWidget(label('Route order      /      Region and encounter      /      Target      /      Suggested lineup in lead order','sub'))
@@ -421,13 +421,16 @@ class Window(QMainWindow):
  def markCaught(self,ids):
   self.caught=set(ids)
   self.countCaught.setText(f'{len(ids)} / {len(guide["route"])} caught')
+  current=self.targets.currentRow()
+  start=current if current>=0 else getattr(self,'raidCursor',0)
   first=None
   for i,t in enumerate(guide['route']):
    item=self.targets.item(i);done=t['id'] in self.caught
    item.setFlags(Qt.NoItemFlags if done else Qt.ItemIsEnabled|Qt.ItemIsSelectable)
    item.setForeground(QColor('#718193' if done else '#e6edf4'))
-   if not done and first is None:first=i
-  if self.targets.currentRow()<0 or guide['route'][self.targets.currentRow()]['id'] in self.caught:self.targets.setCurrentRow(first if first is not None else -1)
+   if i>=start and not done and first is None:first=i
+  self.raidCursor=first if first is not None else len(guide['route'])
+  if current!=self.raidCursor:self.targets.setCurrentRow(first if first is not None else -1)
  def runQueue(self):
   self.send('daily',continueStory=self.follow.isChecked(),region=self.region.currentData(),queue=self.queue.isChecked())
  def refreshClock(self):
@@ -455,6 +458,10 @@ class Window(QMainWindow):
     self.note('Enter the trainer name and #number shown in the game.');return
    self.news.clear();self.markCaught([]);self.countCaught.setText('Checking PC…')
    account=self.trainer.text().strip()
+   self.raidKey='raid/last-'+account.encode().hex()
+   saved=self.settings.value(self.raidKey,'')
+   self.raidCursor=next((i for i,t in enumerate(guide['route']) if str(t['id'])==str(saved)),0)
+   self.targets.setCurrentRow(self.raidCursor)
    if getattr(self,'lastTrainer',account)!=account:self.preferences=dict.fromkeys(self.flags,True)
    self.lastTrainer=account
    if self.teamData.get('trainer')!=account:self.teamData={};self.renderTeam({});self.saved.setText('Waiting for game')
@@ -472,7 +479,10 @@ class Window(QMainWindow):
     self.info=d['info']
    if 'caught' in d:self.markCaught(d['caught'])
    if 'hunt' in d:self.huntNote.setText(d['hunt'])
-   if 'huntStep' in d:self.targets.setCurrentRow(d['huntStep']-1)
+   if 'huntStep' in d:
+    step=d['huntStep']-1
+    self.targets.setCurrentRow(step)
+    if not DEMO and hasattr(self,'raidKey'):self.settings.setValue(self.raidKey,guide['route'][step]['id'])
    if 'huntDone' in d:self.activity.setCurrentIndex(1)
    if d.get('huntTraining'):self.tabs.setCurrentIndex(2)
    if 'news' in d:self.news.appendPlainText(d['news'])
@@ -505,7 +515,7 @@ class Window(QMainWindow):
   self.connectBtn.setIcon(icon('dusk-ball' if listen else 'poke-ball',24))
   self.connectBtn.setText('Disconnect' if listen else 'Connect');self.connectBtn.setEnabled(not busy and not self.closing)
   self.hint.setText('Start reads Adventure and runs enabled background tasks. Change the interval at any time.' if ok else 'On the game tab, click PokeLocal Bridge in the Chrome extensions menu.' if listen else 'Enter your trainer name and #number. Click Connect, then select PokeLocal Bridge on the game tab.')
-  if i.get('oldBridge'):self.hint.setText('Reload PokeLocal Bridge 2.4.0 at chrome://extensions, then click the extension on the game tab.')
+  if i.get('oldBridge'):self.hint.setText('Reload PokeLocal Bridge 2.4.1 at chrome://extensions, then click the extension on the game tab.')
   if not ok:self.chapter.setText('Waiting for live game data')
   self.mode.setText(i.get('task','').capitalize() or ('Running' if a.get('running') else 'Finishing' if a.get('busy') else 'Paused' if a.get('last','').startswith('Paused') else 'Idle'))
   self.refreshDaily.setEnabled(ok and not busy and not DEMO)

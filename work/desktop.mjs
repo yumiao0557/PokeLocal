@@ -152,7 +152,7 @@ export async function desktop({connect,open,state,suggest,collect,press,demo}){
    read().then(async s=>{
     if(closing||!listening||(!demo&&!connected()))return
     if(demo){verified=true;return}
-    if(s.bridgeVersion!=='2.4.0'){oldBridge=true;log('Reload PokeLocal Bridge 2.4.0 in chrome://extensions and reconnect');return}
+    if(s.bridgeVersion!=='2.4.1'){oldBridge=true;log('Reload PokeLocal Bridge 2.4.1 in chrome://extensions and reconnect');return}
     verified=true;legacy=false;nextTeam=Date.now()+15000;task='loading team';cancel=false
     log('Trainer verified · Bridge '+(s.bridgeVersion||'older version'))
     try{await refreshTeam(true);await hunt.scan(()=>!cancel&&verified)}catch(e){log('Team · '+e.message+' · will retry on Auto or Refresh Team')}
