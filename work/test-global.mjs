@@ -120,5 +120,43 @@ try{
  }
  await p.evaluate(()=>document.querySelector('main').innerHTML='<div style="position:fixed;inset:0">是否消耗精灵球？<span>点击继续</span></div>')
  assert.equal((await request('service',{})).actions.dismiss,undefined)
- console.log('Global PASS')
+ // No notification: the first dispatch has no eligible team, then a slot opens.
+ let page='adventure',visits=0,claimed=0
+ const requestUg=async(op,cmd)=>{
+  if(cmd.click?.startsWith('go-')){page=cmd.click.slice(3);if(page==='underground')visits++}
+  if(cmd.click==='claim')claimed++
+  const actions={'go-adventure':'home','go-underground':'underground'}
+  const data={screen:page,body:'',layer:'root',actions,cards:{},badges:[]}
+  if(page==='underground'){
+   if(visits===3&&!claimed)actions.claim='领取'
+   data.expedition={remaining:visits===1?1:0,total:10,bays:[{id:'0',name:'骸骨',out:false,idle:true}]}
+  }
+  return data
+ }
+ const bg=services({request:requestUg,sleep:async()=>{},log:()=>{}})
+ bg.configure('test',{underground:true})
+ bg.expeditions({remaining:1,total:10,bays:[{id:'0',name:'骸骨',out:false}]})
+ const now=Date.now
+ let elapsed=0
+ Date.now=()=>now()+elapsed
+ try{
+  assert(bg.undergroundDue())
+  await bg.betweenRaids(()=>true)
+  assert(!bg.undergroundDue())
+  elapsed+=11000
+  assert(bg.undergroundDue())
+  await bg.betweenRaids(()=>true)
+  elapsed+=11000
+  assert(!bg.undergroundDue())
+  assert.equal(visits,2)
+  const event=await requestUg('service',{})
+  const notify=services({request:async(op,cmd)=>cmd.huntRead?{...event,badges:['underground']}:requestUg(op,cmd),sleep:async()=>{},log:()=>{}})
+  notify.configure('test',{underground:true})
+  notify.expeditions({remaining:0,total:10,bays:[{id:'0',name:'骸骨',out:false}]})
+  await notify.session(()=>true).read(true)
+  await notify.betweenRaids(()=>true)
+  assert.equal(claimed,1)
+  assert.equal(page,'adventure')
+ }finally{Date.now=now}
+ console.log('Global, badge-free dispatch retry and final claim PASS')
 }finally{await browser.close()}

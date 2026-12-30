@@ -14,7 +14,7 @@ const child=spawn(process.execPath,['--input-type=module','-e',`
  await desktop({connect:()=>listen(17559,true),state:()=>request('inspect'),demo:false})
 `],{stdio:['pipe','pipe','inherit']})
 const timer=setTimeout(()=>child.kill(),8000)
-let peer,verified=[],scans=0
+let peer,verified=[],scans=0,starts=0
 const trainers=['测试#321','Example#432']
 try{
  child.stdin.write(JSON.stringify({op:'connect',trainer:''})+'\n')
@@ -38,12 +38,16 @@ try{
   if(update.detectedTrainer)verified.push(update.detectedTrainer)
   if(update.caught){
    assert.deepEqual(update.caught,[145])
-   if(scans===2)break
+  }
+  if(update.message?.startsWith('Auto on.')){
+   starts++
+   if(starts===2)break
    peer.close()
   }
  }
  assert.deepEqual(verified,trainers)
  assert.equal(scans,2)
+ assert.equal(starts,2)
  console.log('Auto trainer, reconnect and independent PC scan PASS')
 }finally{
  clearTimeout(timer)

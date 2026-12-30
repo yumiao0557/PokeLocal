@@ -544,9 +544,6 @@ class Window(QMainWindow):
    if 'info' in d:
     refresh=not self.info.get('verified') and d['info'].get('verified') and self.tabs.currentIndex()==3
     self.info=d['info']
-   if 'detectedTrainer' in d:
-    self.detected(d['detectedTrainer'])
-    self.send('flags')
    if 'raidIssues' in d:self.raidIssues=d['raidIssues']
    if 'raidCore' in d:self.raidCore=d['raidCore'];self.renderCore()
    if 'detectedTrainer' in d:
@@ -607,7 +604,7 @@ class Window(QMainWindow):
   self.link.setText('●  Connected' if ok else 'Verifying' if i.get('link') else 'Waiting for Chrome' if listen else 'Offline')
   self.connectBtn.setIcon(icon('dusk-ball' if listen else 'poke-ball',24))
   self.connectBtn.setText('Disconnect' if listen else 'Connect');self.connectBtn.setEnabled(not busy and not self.closing)
-  self.hint.setText('Start reads Adventure and runs enabled background tasks. Change the interval at any time.' if ok else 'On the game tab, click PokeLocal Bridge in the Chrome extensions menu.' if listen else 'Click Connect and turn on PokeLocal Bridge on the game tab.')
+  self.hint.setText('Monitoring starts on connection. Stop pauses automation. Start resumes it.' if ok else 'On the game tab, click PokeLocal Bridge in the Chrome extensions menu.' if listen else 'Click Connect and turn on PokeLocal Bridge on the game tab.')
   if i.get('oldBridge'):self.hint.setText(f'Reload PokeLocal Bridge {VERSION} at chrome://extensions, then click the extension on the game tab.')
   if not ok:self.chapter.setText('Waiting for live game data')
   self.mode.setText(i.get('task','').capitalize() or ('Running' if a.get('running') else 'Finishing' if a.get('busy') else 'Paused' if a.get('last','').startswith('Paused') else 'Idle'))
@@ -688,10 +685,10 @@ class Window(QMainWindow):
    self.mode.setText('Story · '+st.get('region',''));a=st
   if trainBusy:
    self.mode.setText('Training');a=tr
-  for pin in self.pins:pin.setEnabled(not busy)
-  self.buddy.setEnabled(not busy);self.priority.setEnabled(not busy)
-  self.train.setEnabled(ok and not busy and not DEMO)
-  self.story.setEnabled(ready);self.region.setEnabled(not busy);self.queue.setEnabled(not busy)
+  for pin in self.pins:pin.setEnabled(ready)
+  self.buddy.setEnabled(ready);self.priority.setEnabled(ready)
+  self.train.setEnabled(ready)
+  self.story.setEnabled(ready);self.region.setEnabled(ready);self.queue.setEnabled(ready)
   self.stats.setText(f"{a.get('checks',0)} checks")
   self.start.setEnabled(ok and not busy)
   self.interval.setEnabled(not self.closing)

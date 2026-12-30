@@ -154,11 +154,16 @@ export async function desktop({connect,open,state,suggest,collect,press,demo}){
    if(!cancel&&verified&&/Story complete/.test(story.status().last))auto.start()
   }
   const a=auto.status()
+  if((task==='hunt'||daily.status().running)&&verified&&!cancel&&Date.now()>=nextTeam){
+   nextTeam=Date.now()+a.interval*1000
+   void overview()
+  }
   if(!daily.status().running&&!demo&&verified&&link&&!probing&&!closing&&!task&&!a.running&&!a.busy&&Date.now()>=nextProbe){
-   if((story.status().running||training.status().running||task==='hunt')&&Date.now()>=nextTeam){nextTeam=Date.now()+auto.status().interval*1000;void overview()}
+   if(!cancel&&Date.now()>=nextTeam){nextTeam=Date.now()+auto.status().interval*1000;void overview()}
    probing=true;nextProbe=Date.now()+5000
    daily.probe().then(()=>{
-    if(!cancel&&verified&&daily.berryDue())void command({op:'fruit'})
+    if(!cancel&&verified&&!task&&!story.status().running&&!training.status().running&&daily.undergroundDue())void command({op:'background'})
+    else if(!cancel&&verified&&daily.berryDue())void command({op:'fruit'})
    }).catch(()=>{}).finally(()=>probing=false)
   }
   const info={listening,link,verified,oldBridge,task,auto:a,story:story.status(),training:training.status(),daily:daily.status()}
@@ -196,6 +201,9 @@ export async function desktop({connect,open,state,suggest,collect,press,demo}){
     log('Trainer verified · Bridge '+(s.bridgeVersion||'older version'))
     try{await refreshRoster(true)}
     finally{task=''}
+    if(epoch===connectionEpoch&&verified&&connected()&&!cancel&&!closing){
+     initialize=true;daily.reset();auto.start()
+    }
    }).catch(e=>log(e.message)).finally(()=>{setTimeout(()=>checking=false,3000)})
   }
  }
@@ -207,7 +215,8 @@ export async function desktop({connect,open,state,suggest,collect,press,demo}){
   if(op==='interval'){auto.setIntervalSeconds(interval);update();return}
   if(op==='stop'||op==='quit'){daily.configure(null,flags);stop();closing=op==='quit';update();return}
   if(op==='flags'||op==='fruit'){daily.configure(null,flags);if(op==='flags')return}
-  if(['daily','weekly','hunt','story','raidTrain'].includes(op)&&auto.status().running){
+  if(task==='switching')return
+  if(['daily','weekly','hunt','story','raidTrain','training'].includes(op)&&auto.status().running){
    task='switching';cancel=false
    while(auto.status().busy&&!cancel)await new Promise(r=>setTimeout(r,100))
    task=''
@@ -227,6 +236,7 @@ export async function desktop({connect,open,state,suggest,collect,press,demo}){
     listening=true;log(demo?'Offline demo': 'Click PokeLocal Bridge on the game tab in Chrome.')
    }else if(op==='disconnect'){stop();verified=listening=false;disconnect()}
    else if(!verified)throw Error('Connect the game first')
+   else if(op==='background'&&!demo)await daily.betweenRaids(()=>!cancel&&verified)
    else if(op==='fruit'&&!demo)await daily.fruit(()=>!cancel)
    else if(op==='availability'&&!demo)await daily.probe(true,()=>!cancel)
    else if(op==='daily'&&!demo){afterStory=continueStory?{region,queue}:null;void daily.start(false)}

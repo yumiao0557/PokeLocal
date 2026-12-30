@@ -9,7 +9,7 @@ w.show()
 app.processEvents()
 try:
     assert w.trainer.text()==''
-    assert '2.5.1' in w.windowTitle()
+    assert '2.5.2' in w.windowTitle()
     w.detected('Test#123')
     assert w.trainer.text()=='Test#123'
     assert w.targets.count()==67

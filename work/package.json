@@ -1,6 +1,6 @@
 {
   "name": "pokelocal-desktop",
-  "version": "2.5.1",
+  "version": "2.5.2",
   "private": true,
   "engines": {"node": ">=22"},
   "dependencies": {"ws": "8.23.4"},

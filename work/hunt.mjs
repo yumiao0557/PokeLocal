@@ -216,6 +216,12 @@ export function hunts({request,daily,send,log,sleep=delay}){
  async function restore(ctx){
   const alive=ctx.connected||(()=>true)
   if(!alive())throw Error('Disconnected before preset restoration')
+  if(!ctx.origin){
+   await preset(ctx.back,alive)
+   await daily.home(alive)
+   log('Restored preset '+ctx.back+' · original chapter unknown, kept current map')
+   return
+  }
   const {region,num,league}=ctx.origin
   const same=s=>{
    const loc=locationOf(s)
@@ -256,7 +262,12 @@ export function hunts({request,daily,send,log,sleep=delay}){
    }
    return owned
   }
-  const initial=ctx&&!ctx.armed?locationOf(await request('inspect')):null
+  const startPage=ctx&&!ctx.armed?await request('inspect'):null
+  const initial=startPage&&locationOf(startPage)
+  const inZone=/传说区域|传说地带|传说副本/.test(startPage?.chapter||'')
+  const matchingZone=page=>target.kind==='zone'&&page.screen==='adventure'&&/传说区域|传说地带|传说副本/.test(page.chapter||'')&&page.chapter.includes(target.name)
+  let resume=inZone&&target.kind==='zone'&&startPage.chapter.includes(target.name)
+  if(startPage?.screen==='adventure'&&!resume&&(target.kind==='roam'||!initial))resume=(await read()).enemyId===id
   let issues=[]
   const inventory=await scan(alive,true,report=>{issues=report.raidIssues[id]},forward?id:null)
   if(inventory.includes(id)){
@@ -267,13 +278,20 @@ export function hunts({request,daily,send,log,sleep=delay}){
   if(ctx?.armed)await preset(ctx.raid,alive)
   else if(ctx){
    ctx.origin=initial
-   for(let i=0;!ctx.origin&&i<5&&alive();i++){
+   for(let i=0;!inZone&&!ctx.origin&&i<5&&alive();i++){
     if(i)await sleep(500)
     ctx.origin=locationOf(await request('inspect'))
    }
-   if(!ctx.origin)throw Error('Open your original Adventure battle before starting a preset raid')
+   if(!ctx.origin&&!inZone){
+    await daily.home(alive)
+    const current=await read()
+    const page=await request('inspect')
+    ctx.origin=locationOf(page)
+    resume=matchingZone(page)||current.enemyId===id
+    if(!ctx.origin&&!resume&&!/传说区域|传说地带|传说副本/.test(page.chapter||''))throw Error('Cannot identify Adventure or active legendary raid')
+   }
    await preset(ctx.raidPreset,alive,ctx)
-   log('Raid preset '+ctx.raid+' · return to '+ctx.back+' in '+ctx.origin.region)
+   log('Raid preset '+ctx.raid+' · return to '+ctx.back+(ctx.origin?' in '+ctx.origin.region:' · joined existing raid'))
   }
   if(ctx?.armed&&ctx.raid!==ctx.back&&ctx.raidPreset){
    const mons=await request('training',{op:'collection'})
@@ -288,34 +306,50 @@ export function hunts({request,daily,send,log,sleep=delay}){
    if(!alive())throw Error('Stopped')
    return request('story',{op:'hunt',...target,...args})
   }
-  let lineupWait=0,attempts=0,last=''
+  let attempts=0,last=''
   const status=text=>{if(text!==last){send({hunt:text,raidAttempt:attempts});log(text);last=text}}
   while(alive()){
-   await go(await read(),'map')
-   const map=await request('inspect')
-   if(map.chapterInfo.region!==target.region){
-    await cmd({op:'region'});await sleep(450)
+   if(daily.undergroundDue?.()&&await daily.betweenRaids(alive)&&ctx?.armed)await preset(ctx.raid,alive)
+   let spot={}
+   if(resume){
+    await daily.home(alive)
+    const page=await request('inspect')
+    resume=matchingZone(page)||(await read()).enemyId===id
    }
-   let spot=await cmd({})
-   if(spot.missing&&target.kind==='zone')throw Error(target.name+' · zone unavailable. Check prerequisites and active region.')
-   if(spot.missing||spot.seconds!==null&&spot.seconds<=0){
-    status(target.name+' · '+target.region+' · '+(spot.missing?'waiting for location or unlock':'waiting for move · '+spot.seconds+' s'))
-    if(await daily.betweenRaids(alive)&&ctx?.armed)await preset(ctx.raid,alive)
-    await sleep(5000);continue
+   if(resume){
+    resume=false
+    status(target.name+' · joined active raid · attempt '+(++attempts))
+   }else{
+    await go(await read(),'map')
+    const map=await request('inspect')
+    if(map.chapterInfo.region!==target.region){
+     await cmd({op:'region'});await sleep(450)
+    }
+    spot=await cmd({})
+    if(spot.missing&&target.kind==='zone')throw Error(target.name+' · zone unavailable. Check prerequisites and active region.')
+    if(spot.missing||spot.seconds!==null&&spot.seconds<=0){
+     status(target.name+' · '+target.region+' · '+(spot.missing?'waiting for location or unlock':'waiting for move · '+spot.seconds+' s'))
+     if(await daily.betweenRaids(alive)&&ctx?.armed)await preset(ctx.raid,alive)
+     await sleep(5000);continue
+    }
+    const key=spot.key
+    if(!spot.selected){await cmd({action:'select',key});await sleep(400);spot=await cmd({})}
+    if(!spot.selected||spot.key!==key){await sleep(1200);continue}
+    let action
+    try{action=await cmd({action:'launch',key})}
+    catch(e){
+     if(e.message.startsWith('Saved zone lineup')){
+      status(target.name+' · waiting for saved zone lineup to clear')
+      await daily.betweenRaids(alive)
+      await sleep(5000);continue
+     }
+     if(!/^Waiting for (重新开始|重玩本章)/.test(e.message))throw e
+     status(target.name+' · '+e.message)
+     await sleep(5000);continue
+    }
+    if(!action.clicked){await sleep(2000);continue}
+    status(target.name+' · '+target.region+' · '+(action.action||spot.action)+' · attempt '+(++attempts))
    }
-   const key=spot.key
-   if(!spot.selected){await cmd({action:'select',key});await sleep(400);spot=await cmd({})}
-   if(!spot.selected||spot.key!==key){await sleep(1200);continue}
-   let action
-   try{action=await cmd({action:'launch',key})}
-   catch(e){
-    if(e.message.startsWith('Saved zone lineup')&&lineupWait++<3){await sleep(500);continue}
-    if(!/^Waiting for (重新开始|重玩本章)/.test(e.message))throw e
-    status(target.name+' · '+e.message)
-    await sleep(5000);continue
-   }
-   if(!action.clicked){await sleep(2000);continue}
-   status(target.name+' · '+target.region+' · '+(action.action||spot.action)+' · attempt '+(++attempts))
    const roaming=target.kind==='roam'
    const started=Date.now()
    let escapedAt=null,lastVitals='',zoneBossSeen=false
@@ -347,6 +381,9 @@ export function hunts({request,daily,send,log,sleep=delay}){
       if(step!==lastStep){lastStep=step;progressAt=Date.now()}
      }
      if(!seenTarget&&battle.enemyId!==id&&Date.now()-progressAt>=120000)reason='no chapter progress · rechecking location'
+    }
+    if(daily.undergroundDue?.()&&!atBoss&&battle.screen==='adventure'&&!seenTarget&&!reason&&battle.enemyId){
+     if(await daily.betweenRaids(alive)&&ctx?.armed){await preset(ctx.raid,alive);await daily.home(alive)}
     }
     const messages=[...battle.battleLines||[],battle.battle,battle.resultText].filter(Boolean)
     const flee=/逃走|逃跑|逃脱|逃掉|逃了|逃出|溜掉|离开了|捕获未成功|捕捉未成功|没抓住|没能抓住|逃离|溜走|跑掉|跑了|捕获失败|捕捉失败|没能捕|未能捕|挣脱|fled|ran away/i

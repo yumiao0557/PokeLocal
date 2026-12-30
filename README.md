@@ -4,13 +4,13 @@ An unofficial Windows dashboard for [PokeCatch](https://pokecatch-online.app/). 
 
 **[Download the Windows ZIP](https://github.com/yumiao0557/PokeLocal/releases/latest/download/PokeLocal-Windows.zip)**
 
-## Updating to 2.5.1
+## Updating to 2.5.2
 
-Stop the previous dashboard and close it. Extract the new ZIP and run Setup.cmd. In Chrome, remove the previous unpacked PokeLocal Bridge if the folder changed, then load the new extension folder. Refresh the game tab. The dashboard and Chrome extension must both show **2.5.1**. Start the dashboard before turning on the bridge.
+Stop the previous dashboard and close it. Extract the new ZIP and run Setup.cmd. In Chrome, remove the previous unpacked PokeLocal Bridge if the folder changed, then load the new extension folder. Refresh the game tab. The dashboard and Chrome extension must both show **2.5.2**. Start the dashboard before turning on the bridge.
 
 The dashboard reads the trainer ID from the game header. If you switch accounts, disconnect and reconnect. Story mode handles routine catch and gym result prompts. You can also dismiss them manually.
 
-Legendary Catch checks your PC for the opening normal-form team. The training helper uses Kanto League and may replace unpinned team members below Lv.100. Review Keep slots first. Suggested raids require available Lv.100 recommendations and permit one Mega. A separate raid preset can be upgraded with a matching Mega.
+Legendary Catch checks your PC for the opening normal-form team. The training helper uses Kanto League and may replace unpinned team members below Lv.100. Review Keep slots first. Suggested raids require available Lv.100 recommendations and permit one Mega. A separate raid preset can be upgraded with a matching Mega. Starting from an existing legendary zone restores the return preset on exit and keeps the current map when the original Adventure chapter is unknown.
 
 ## First run
 
@@ -19,9 +19,9 @@ Legendary Catch checks your PC for the opening normal-form team. The training he
 3. Open **chrome://extensions** in Chrome. Enable **Developer mode**, choose **Load unpacked**, and select the **extension** folder containing manifest.json. Pin PokeLocal Bridge.
 4. Sign in to your own game account in Chrome, choose Simplified Chinese and open the main battle page. Keep one game tab open.
 5. Run **PokeLocal.cmd**. The dashboard starts listening automatically. Click the **PokeLocal Bridge** icon on the signed-in game tab. Your trainer ID fills in automatically. Check that your trainer is verified.
-6. Review the toggles before pressing **Start**. The default refresh interval is 10 seconds. Use **Stop** to stop automation. An action already sent to the game can still finish.
+6. Monitoring starts after trainer verification. Enabled background tasks can act immediately, including claiming and dispatching Underground teams. Use **Start** to resume after stopping. The default refresh interval is 10 seconds. Use **Stop** to stop automation. An action already sent to the game can still finish.
 
-**中文快速连接**　解压后运行 Setup.cmd。在 Chrome 扩展程序中开启开发者模式，加载 extension 文件夹。登录游戏，切换为简体中文，打开主战斗页面。运行 PokeLocal.cmd，点击游戏页上的扩展图标，自动读取训练家名称和编号。确认账号和各项开关后点击 Start。
+**中文快速连接**　解压后运行 Setup.cmd。在 Chrome 扩展程序中开启开发者模式，加载 extension 文件夹。登录游戏，切换为简体中文，打开主战斗页面。运行 PokeLocal.cmd，点击游戏页上的扩展图标，自动读取训练家名称和编号。验证成功后自动开始监控，并执行已开启的地下通道和培育屋任务。点击 Stop 暂停，点击 Start 恢复。
 
 ## Before automating
 

@@ -417,3 +417,28 @@ for(const target of route.slice(0,2)){
  }finally{Date.now=original}
  console.log('Articuno automatic zone restart with stale escape text PASS')
 }
+
+{
+ let panel='adventure',active=1,frames=0
+ const sleep=async()=>{},changes=[],target=route.find(t=>t.id===144)
+ const request=async(op,args)=>{
+  if(op==='inspect')return {screen:panel,chapter:'传说区域 · 双子岛 急冻鸟 第5步 / 共5步',chapterInfo:{region:target.region}}
+  if(op==='training'){
+   if(args.op==='collection')return frames>=2?[target]:[]
+   if(args.select){active=args.select;changes.push(active)}
+   return {active,available:[1,2]}
+  }
+  if(op==='story')assert.fail('Attempted to restart an active zone')
+  if(args.click)panel=args.click.slice(3)
+  if(args.huntRead){assert.equal(active,2);frames++}
+  assert(frames<5)
+  return {screen:panel,layer:'root',enemyId:144,news:frames>=2?['你捕获了急冻鸟！']:[],
+   cards:{},badges:[],body:'',actions:{'go-team':'team','go-map':'map','go-adventure':'home'}}
+ }
+ const daily=services({request,sleep,log:()=>{}})
+ const agent=hunts({daily,request,sleep,send:()=>{},log:()=>{}})
+ assert(await agent.run(144,false,()=>true,{raidPreset:2,returnPreset:1}))
+ assert.deepEqual(changes,[2,1])
+ assert.equal(panel,'adventure')
+ console.log('Join active zone with mismatched preset, no restart, restore preset PASS')
+}

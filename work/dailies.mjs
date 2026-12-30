@@ -39,6 +39,7 @@ export function services({request,log,onDone=()=>{},onNews=()=>{},sleep=delay,fi
    return {number:Number(b.id??i)+1,name:b.name,out:b.out,floor}
   })
   const out=teams.filter(b=>b.out)
+  if(options.underground&&remaining>0&&out.length<bays.length)pending.add('underground')
   info('underground',{remaining,total,out:out.length,teams:bays.length,lineup:teams,names:out.map(b=>b.name)})
   progress('underground',100*out.length/bays.length,remaining+'/'+total+' remaining · '+out.length+'/'+bays.length+' teams out')
  }
@@ -56,7 +57,7 @@ export function services({request,log,onDone=()=>{},onNews=()=>{},sleep=delay,fi
    feed=s.news
   }
   for(const k of s.badges||[])if(options[k])pending.add(k)
-  if(date!==summaryDate){summaryDate=date;due={};for(const k of events)delete tasks[k]}
+  if(date!==summaryDate){summaryDate=date;due={};if(options.underground)pending.add('underground');for(const k of events)delete tasks[k]}
   if(s.berries?.length){
    berries=s.berries
    for(const item of berries)if(item.active&&item.seconds>=3600)holds.delete(item.id)
@@ -181,6 +182,7 @@ export function services({request,log,onDone=()=>{},onNews=()=>{},sleep=delay,fi
  function configure(id,flags){
   if(id&&trainer!==id){weekly=false;last='';checks=0;berries=[];holds.clear();trainer=id;due={};towerDue=0;day='';tasks={};eventLock='';pending.clear();feed=[];runIndex=null}
   if(flags){
+   if(flags.underground&&!options.underground&&trainer&&tasks.underground)pending.add('underground')
    for(const k of ['pension','underground'])if(!flags[k]){pending.delete(k);delete due[k]}
    for(const k of holds.keys())if(!flags['berry:'+k])holds.delete(k)
    options=flags
@@ -319,6 +321,9 @@ export function services({request,log,onDone=()=>{},onNews=()=>{},sleep=delay,fi
   }
   if(s.screen!==from)await go(s,from)
  }
+ function undergroundDue(){
+  return !!options.underground&&enabled('underground')&&pending.has('underground')&&Date.now()>=(due.underground||0)
+ }
  async function betweenRaids(alive){
   if(!alive()||(!pending.size&&!berryDue()))return false
   return upkeep(alive,true)
@@ -340,10 +345,9 @@ export function services({request,log,onDone=()=>{},onNews=()=>{},sleep=delay,fi
   const from=s.screen
   for(const id of ['pension','underground']){
    if(!options[id]||!enabled(id)||raidBreak&&!pending.has(id))continue
-   if(due[id]&&id==='underground'&&tasks[id]?.remaining===0&&tasks[id]?.out===0){pending.delete(id);continue}
    if(due[id]&&(!pending.has(id)||Date.now()<due[id]))continue
    if(s.screen!==id&&!('go-'+id in s.actions)&&!('expand' in s.actions)){progress(id,0,'Unavailable');continue}
-   pending.delete(id)
+   pending.add(id);due[id]=Date.now()+10000
    if(raidBreak)note('Between raids · '+(id==='pension'?'培育屋':'地下通道'))
    visited=true
    s=await go(s,id)
@@ -362,8 +366,11 @@ export function services({request,log,onDone=()=>{},onNews=()=>{},sleep=delay,fi
    }
    if(id==='underground'&&options[id])s=await dispatch(s,{read,click,request,alive:()=>alive()&&options[id],log:note,sleep})
    if(s.screen!==id||s.layer!=='root')throw Error('Review '+id+' prompt')
+   const retry=id==='underground'&&options[id]&&('claim' in s.actions||
+    s.expedition?.remaining>0&&s.expedition.bays.some(b=>b.idle))
+   if(!retry)pending.delete(id)
    s=await go(s,from)
-   pending.delete(id);due[id]=Date.now()+10000
+   due[id]=Date.now()+10000
   }
   return visited
  }
@@ -489,6 +496,10 @@ export function services({request,log,onDone=()=>{},onNews=()=>{},sleep=delay,fi
   progress('tower',60,'Climbing')
   for(let i=0;i<1800;i++){
    for(const id of s.badges)if(options[id])pending.add(id)
+   if(undergroundDue()&&s.screen==='tower'&&s.layer==='root'&&'go-underground' in s.actions){
+    await betweenRaids(alive)
+    s=await read()
+   }
    const k=['reward','ack','resume'].find(k=>k in s.actions)
    if(k)s=await click(s,k)
    else if(s.screen==='tower'&&s.layer==='root'&&('climb' in s.actions||'watch' in s.actions)){return}
@@ -504,7 +515,7 @@ export function services({request,log,onDone=()=>{},onNews=()=>{},sleep=delay,fi
   if(page.layer==='detail'&&'close' in page.actions)page=await click(page,'close')
   if(page.screen!=='adventure')await go(page,'adventure')
  }
- function reset(){due={};pending.clear()}
+ function reset(){due={};pending.clear();if(options.underground)pending.add('underground')}
  async function start(includeWeekly=false){
   if(running||busy)return
   running=busy=true;checks=0;weekly=includeWeekly
@@ -522,5 +533,5 @@ export function services({request,log,onDone=()=>{},onNews=()=>{},sleep=delay,fi
   finally{busy=false;running=false;activeKind='';if(!finished)stop()}
   if(finished)onDone()
  }
- return {betweenRaids,session,home,reset,configure,start,stop,status,upkeep,probe,expeditions,fruit,berryDue,runOnce:async(includeWeekly=true)=>{weekly=includeWeekly;running=true;try{await run()}finally{stop()}}}
+ return {undergroundDue,betweenRaids,session,home,reset,configure,start,stop,status,upkeep,probe,expeditions,fruit,berryDue,runOnce:async(includeWeekly=true)=>{weekly=includeWeekly;running=true;try{await run()}finally{stop()}}}
 }
